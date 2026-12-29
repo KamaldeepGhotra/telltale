@@ -1,0 +1,43 @@
+# Cold start, 20 minutes of mixed driving, then park and switch off.
+# A key-on pause (5 s) and cranking (1 s) come before the first phase.
+
+vin = "SIMULATEDJETTA001" # deliberately not a real VIN
+ambient_c = 4.0
+start_coolant_c = 4.0
+fuel_level_pct = 77.0
+resting_v = 12.6
+crank_dip_v = 2.6
+# Our Vgate read 0.76 V lower than the car's own voltage on 2026-12-29.
+adapter_offset_v = -0.76
+
+[[phases]] # warm-up at idle
+duration_s = 60
+speed_kmh = 0
+
+[[phases]] # residential
+duration_s = 180
+speed_kmh = 40
+
+[[phases]] # traffic light
+duration_s = 45
+speed_kmh = 0
+
+[[phases]] # main road
+duration_s = 240
+speed_kmh = 60
+
+[[phases]] # traffic light
+duration_s = 40
+speed_kmh = 0
+
+[[phases]] # highway
+duration_s = 420
+speed_kmh = 100
+
+[[phases]] # city
+duration_s = 170
+speed_kmh = 45
+
+[[phases]] # park
+duration_s = 45
+speed_kmh = 0

@@ -1,0 +1,205 @@
+//! A conversation with one adapter: set it up, then ask questions.
+
+use crate::allowlist::is_allowed;
+use crate::decode::{self, MonitorStatus, Reading};
+use crate::reply::{self, ReplyError};
+use std::collections::BTreeSet;
+use transport::{Transport, TransportError};
+
+#[derive(Debug)]
+pub enum Error {
+    /// The command is not on the allowlist and was not sent.
+    Blocked(String),
+    Transport(TransportError),
+    Reply(ReplyError),
+    /// The reply was readable but does not answer the question.
+    Unexpected {
+        command: String,
+        reply: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdapterInfo {
+    pub version: String,
+    /// Protocol number from `ATDPN`. A leading `A` means it was found automatically.
+    pub protocol: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum CodeKind {
+    Stored,
+    Pending,
+    Permanent,
+}
+
+/// Owns the transport and never hands it out, so nothing can go around `send`.
+pub struct Session<T: Transport> {
+    transport: T,
+}
+
+impl<T: Transport> Session<T> {
+    pub fn new(transport: T) -> Self {
+        Self { transport }
+    }
+
+    /// The only place where a command leaves for the car.
+    pub fn send(&mut self, cmd: &str) -> Result<String, Error> {
+        if !is_allowed(cmd) {
+            eprintln!("BLOCKED: {cmd:?} is not on the allowlist");
+            return Err(Error::Blocked(cmd.to_string()));
+        }
+        self.transport.request(cmd).map_err(Error::Transport)
+    }
+
+    /// Resets and configures the adapter, then makes sure the car answers.
+    ///
+    /// Uses `ATTP` (try a protocol) and not `ATSP` (set a protocol), because `ATSP` also saves the
+    /// choice in the adapter's permanent memory, which this project must never write to.
+    pub fn initialize(&mut self) -> Result<AdapterInfo, Error> {
+        let version = self.send_text("ATZ")?;
+        for setting in ["ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"] {
+            self.send_setting(setting)?;
+        }
+        // 6 is CAN, 11-bit, 500 kbaud, which this Jetta uses. 0 lets the adapter search.
+        self.send_setting("ATTP6")?;
+        match self.query("0100") {
+            Err(Error::Reply(_)) => {
+                self.send_setting("ATTP0")?;
+                self.query("0100")?;
+            }
+            other => {
+                other?;
+            }
+        }
+        let protocol = self.send_text("ATDPN")?;
+        Ok(AdapterInfo { version, protocol })
+    }
+
+    /// Voltage measured by the adapter. On our Vgate it reads about 0.76 V lower than the car's
+    /// own value (PID 42), so do not compare it with fixed limits.
+    pub fn adapter_voltage(&mut self) -> Result<f64, Error> {
+        let text = self.send_text("ATRV")?;
+        let volts = text.strip_suffix('V').and_then(|v| v.parse().ok());
+        volts.ok_or_else(|| unexpected("ATRV", &text))
+    }
+
+    pub fn vin(&mut self) -> Result<String, Error> {
+        let messages = self.query("0902")?;
+        // 49 02, then the number of items (always 1), then 17 characters.
+        let vin = messages
+            .iter()
+            .find_map(|m| m.strip_prefix(&[0x49, 0x02, 0x01]));
+        match vin {
+            Some(v) if v.len() == 17 && v.iter().all(u8::is_ascii_alphanumeric) => {
+                Ok(v.iter().map(|b| char::from(*b)).collect())
+            }
+            _ => Err(unexpected("0902", &format!("{messages:02X?}"))),
+        }
+    }
+
+    /// Asks the car which PIDs it supports. The last PID of each block of 32 says whether there is
+    /// another block. PIDs above C0 are not used in this project.
+    pub fn supported_pids(&mut self) -> Result<BTreeSet<u8>, Error> {
+        let mut pids = BTreeSet::new();
+        for base in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0] {
+            if base != 0 && !pids.remove(&base) {
+                break;
+            }
+            for data in self.live_data(base)? {
+                pids.extend(decode::supported_pids(base, &data));
+            }
+        }
+        pids.remove(&0xC0);
+        Ok(pids)
+    }
+
+    /// Reads one PID. If several control units answer, the first answer is used.
+    pub fn read(&mut self, pid: u8) -> Result<Vec<Reading>, Error> {
+        let data = self.live_data(pid)?.swap_remove(0);
+        decode::pid(pid, &data)
+            .ok_or_else(|| unexpected(&format!("01{pid:02X}"), &format!("{data:02X?}")))
+    }
+
+    /// Trouble codes from every control unit that answers the standard request.
+    pub fn trouble_codes(&mut self, kind: CodeKind) -> Result<Vec<String>, Error> {
+        let command = match kind {
+            CodeKind::Stored => "03",
+            CodeKind::Pending => "07",
+            CodeKind::Permanent => "0A",
+        };
+        let mut codes = Vec::new();
+        for data in self.answers(command)? {
+            // On CAN the first byte is the number of codes. Anything after them is padding.
+            let list = data
+                .split_first()
+                .and_then(|(count, rest)| rest.get(..usize::from(*count) * 2))
+                .ok_or_else(|| unexpected(command, &format!("{data:02X?}")))?;
+            codes.extend(list.chunks(2).map(|c| decode::trouble_code(c[0], c[1])));
+        }
+        Ok(codes)
+    }
+
+    /// Check-engine light, code count and unfinished self-tests, combined over all control units.
+    pub fn monitor_status(&mut self) -> Result<MonitorStatus, Error> {
+        let mut total = MonitorStatus::default();
+        for data in self.live_data(0x01)? {
+            let one = decode::monitor_status(&data)
+                .ok_or_else(|| unexpected("0101", &format!("{data:02X?}")))?;
+            total.mil_on |= one.mil_on;
+            total.code_count += one.code_count;
+            total.incomplete.extend(one.incomplete);
+        }
+        Ok(total)
+    }
+
+    fn live_data(&mut self, pid: u8) -> Result<Vec<Vec<u8>>, Error> {
+        self.answers(&format!("01{pid:02X}"))
+    }
+
+    /// Sends a request and returns what follows the reply header, one entry per control unit.
+    /// The header repeats the request with 0x40 added to the mode, so we can check that the car is
+    /// answering this question. The result is never empty.
+    fn answers(&mut self, cmd: &str) -> Result<Vec<Vec<u8>>, Error> {
+        let mut header = reply::parse(cmd).map_err(Error::Reply)?.swap_remove(0);
+        header[0] += 0x40;
+        let messages = self.query(cmd)?;
+        let answers: Vec<Vec<u8>> = messages
+            .iter()
+            .filter_map(|m| m.strip_prefix(&header[..]).map(<[u8]>::to_vec))
+            .collect();
+        if answers.is_empty() {
+            return Err(unexpected(cmd, &format!("{messages:02X?}")));
+        }
+        Ok(answers)
+    }
+
+    fn query(&mut self, cmd: &str) -> Result<Vec<Vec<u8>>, Error> {
+        reply::parse(&self.send(cmd)?).map_err(Error::Reply)
+    }
+
+    fn send_setting(&mut self, cmd: &str) -> Result<(), Error> {
+        match self.send_text(cmd)?.as_str() {
+            "OK" => Ok(()),
+            other => Err(unexpected(cmd, other)),
+        }
+    }
+
+    /// For adapter commands: the last line is the answer. Earlier lines can be an echo.
+    fn send_text(&mut self, cmd: &str) -> Result<String, Error> {
+        let text = self.send(cmd)?;
+        let last = text
+            .split(['\r', '\n'])
+            .map(str::trim)
+            .rfind(|l| !l.is_empty());
+        last.map(str::to_string)
+            .ok_or_else(|| unexpected(cmd, &text))
+    }
+}
+
+fn unexpected(command: &str, reply: &str) -> Error {
+    Error::Unexpected {
+        command: command.to_string(),
+        reply: reply.to_string(),
+    }
+}

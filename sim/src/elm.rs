@@ -1,0 +1,300 @@
+//! The adapter side: understands AT commands and OBD-II requests, and formats replies.
+//!
+//! It keeps its own list of what it accepts and shares no code with the `protocol` crate. A mistake
+//! in that crate's allowlist therefore still shows up as a refused command here.
+
+use crate::vehicle::{Engine, Vehicle};
+
+const VERSION: &str = "ELM327 v2.3";
+/// PIDs the real car returned a value for, limited to those in PLAN.md, plus monitor status.
+const SUPPORTED: [u8; 18] = [
+    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x46,
+    0x68, 0x9D,
+];
+const PADDING: u8 = 0xAA;
+
+pub struct Elm327 {
+    pub vehicle: Vehicle,
+    settings: Settings,
+}
+
+struct Settings {
+    echo: bool,
+    linefeeds: bool,
+    spaces: bool,
+    headers: bool,
+    protocol: char,
+    connected: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            echo: true,
+            linefeeds: false,
+            spaces: true,
+            headers: false,
+            protocol: '0',
+            connected: false,
+        }
+    }
+}
+
+impl Elm327 {
+    pub fn new(vehicle: Vehicle) -> Self {
+        Self {
+            vehicle,
+            settings: Settings::default(),
+        }
+    }
+
+    /// Takes one line without its carriage return. Returns the full reply, including the prompt.
+    pub fn handle(&mut self, line: &str) -> String {
+        let echo = if self.settings.echo {
+            format!("{line}\r")
+        } else {
+            String::new()
+        };
+        let command: String = line
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let lines = match command.strip_prefix("AT") {
+            Some(at) => self.adapter_command(at),
+            None => self.obd_request(&command),
+        };
+        let lines = lines.unwrap_or_else(|| {
+            eprintln!("refused: {line:?}");
+            vec!["?".to_string()]
+        });
+        let end = if self.settings.linefeeds {
+            "\r\n"
+        } else {
+            "\r"
+        };
+        format!("{echo}{}{end}{end}>", lines.join(end))
+    }
+
+    /// Returns `None` for commands this adapter refuses.
+    fn adapter_command(&mut self, command: &str) -> Option<Vec<String>> {
+        let answer = match command {
+            "Z" | "WS" => {
+                self.settings = Settings::default();
+                return Some(vec![String::new(), String::new(), VERSION.to_string()]);
+            }
+            "I" => VERSION.to_string(),
+            "@1" => "OBDII to RS232 Interpreter".to_string(),
+            "RV" => {
+                let volts = self.vehicle.voltage + self.vehicle.scenario.adapter_offset_v;
+                format!("{volts:.1}V")
+            }
+            // Automatic mode reports what it found: CAN, 11-bit, 500 kbaud.
+            "DPN" if self.settings.protocol == '0' => "A6".to_string(),
+            "DPN" => self.settings.protocol.to_string(),
+            "DP" => "ISO 15765-4 (CAN 11/500)".to_string(),
+            _ => {
+                self.change_setting(command)?;
+                "OK".to_string()
+            }
+        };
+        Some(vec![answer])
+    }
+
+    fn change_setting(&mut self, command: &str) -> Option<()> {
+        match command {
+            "E0" | "E1" => self.settings.echo = command == "E1",
+            "L0" | "L1" => self.settings.linefeeds = command == "L1",
+            "S0" | "S1" => self.settings.spaces = command == "S1",
+            "H0" | "H1" => self.settings.headers = command == "H1",
+            // Timing and formatting options with no visible effect here.
+            "AT0" | "AT1" | "AT2" | "CAF0" | "CAF1" => {}
+            _ => {
+                if let Some(number) = command.strip_prefix("SP").or(command.strip_prefix("TP")) {
+                    let mut chars = number.chars();
+                    let protocol = chars
+                        .next()
+                        .filter(|c| matches!(c, '0'..='9' | 'A'..='C'))?;
+                    if chars.next().is_some() {
+                        return None;
+                    }
+                    self.settings.protocol = protocol;
+                } else {
+                    let timeout = command.strip_prefix("ST")?;
+                    if timeout.len() != 2 {
+                        return None;
+                    }
+                    u8::from_str_radix(timeout, 16).ok()?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// Returns `None` for services this simulator refuses, such as clearing codes.
+    fn obd_request(&mut self, command: &str) -> Option<Vec<String>> {
+        let message = match command {
+            "03" => Some(vec![0x43, 0]),
+            "07" => Some(vec![0x47, 0]),
+            "0A" => Some(vec![0x4A, 0]),
+            _ => {
+                let (mode, pid) = command.split_at_checked(2)?;
+                if pid.len() != 2 {
+                    return None;
+                }
+                let pid = u8::from_str_radix(pid, 16).ok()?;
+                match mode {
+                    "01" => self
+                        .live_data(pid)
+                        .map(|data| [vec![0x41, pid], data].concat()),
+                    "06" => None,
+                    "09" => self.vehicle_info(pid),
+                    _ => return None,
+                }
+            }
+        };
+        let mut lines = Vec::new();
+        if !self.settings.connected {
+            lines.push("SEARCHING...".to_string());
+        }
+        match message {
+            Some(message) if self.vehicle.engine != Engine::Off => {
+                self.settings.connected = true;
+                lines.extend(self.format(&message));
+            }
+            _ => lines.push("NO DATA".to_string()),
+        }
+        Some(lines)
+    }
+
+    fn vehicle_info(&self, pid: u8) -> Option<Vec<u8>> {
+        match pid {
+            0x00 => Some(vec![0x49, 0x00, 0x40, 0, 0, 0]),
+            0x02 => Some([&[0x49, 0x02, 0x01], self.vehicle.scenario.vin.as_bytes()].concat()),
+            _ => None,
+        }
+    }
+
+    fn live_data(&self, pid: u8) -> Option<Vec<u8>> {
+        if pid % 0x20 == 0 {
+            return bitmap(pid);
+        }
+        if !SUPPORTED.contains(&pid) {
+            return None;
+        }
+        let car = &self.vehicle;
+        let ambient = car.scenario.ambient_c;
+        let extra_load = (car.load_pct - 21.0).max(0.0);
+        Some(match pid {
+            // MIL off, no codes. All supported self-tests are complete.
+            0x01 => vec![0x00, 0b0000_0111, 0b1110_0101, 0x00],
+            0x04 => vec![percent(car.load_pct)],
+            0x05 => vec![celsius(car.coolant_c)],
+            0x06 => vec![byte(car.short_trim_pct * 1.28 + 128.0)],
+            0x07 => vec![128],
+            0x0B => vec![byte(car.manifold_kpa)],
+            0x0C => word(car.rpm * 4.0),
+            0x0D => vec![byte(car.speed_kmh)],
+            0x0E => vec![byte((3.0 + car.rpm / 200.0 + 64.0) * 2.0)],
+            0x11 => vec![percent(13.0 + extra_load * 0.8)],
+            0x21 => word(0.0),
+            0x2F => vec![percent(car.fuel_level_pct)],
+            0x31 => word(65535.0),
+            0x33 => vec![100],
+            0x42 => word(car.voltage * 1000.0),
+            0x46 => vec![celsius(ambient)],
+            0x68 => vec![
+                0b11,
+                celsius(ambient + 8.0),
+                celsius(ambient + 2.0),
+                0,
+                0,
+                0,
+                0,
+            ],
+            0x9D => word(car.fuel_rate_gs * 50.0).repeat(2),
+            _ => unreachable!("PID {pid:02X} is in SUPPORTED but has no value"),
+        })
+    }
+
+    /// CAN frames hold 8 bytes. Longer messages are split and padded, like on the real bus.
+    fn format(&self, message: &[u8]) -> Vec<String> {
+        if message.len() <= 7 {
+            return vec![if self.settings.headers {
+                let frame = [&[message.len() as u8], message].concat();
+                self.with_header(&frame)
+            } else {
+                self.hex(message)
+            }];
+        }
+        let (first, rest) = message.split_at(6);
+        let mut parts = vec![first.to_vec()];
+        parts.extend(rest.chunks(7).map(|chunk| {
+            let mut part = chunk.to_vec();
+            part.resize(7, PADDING);
+            part
+        }));
+        if self.settings.headers {
+            let length = message.len() as u16;
+            let numbered = parts.iter().enumerate().map(|(i, part)| {
+                let start = if i == 0 {
+                    vec![0x10 | (length >> 8) as u8, length as u8]
+                } else {
+                    vec![0x20 | (i % 16) as u8]
+                };
+                self.with_header(&[start, part.clone()].concat())
+            });
+            return numbered.collect();
+        }
+        let space = if self.settings.spaces { " " } else { "" };
+        let mut lines = vec![format!("{:03X}", message.len())];
+        let numbered = parts.iter().enumerate();
+        lines.extend(numbered.map(|(i, part)| format!("{:X}:{space}{}", i % 16, self.hex(part))));
+        lines
+    }
+
+    fn with_header(&self, frame: &[u8]) -> String {
+        let space = if self.settings.spaces { " " } else { "" };
+        format!("7E8{space}{}", self.hex(frame))
+    }
+
+    fn hex(&self, bytes: &[u8]) -> String {
+        let space = if self.settings.spaces { " " } else { "" };
+        bytes.iter().map(|b| format!("{b:02X}{space}")).collect()
+    }
+}
+
+/// One bit per PID from `base + 1` to `base + 32`. The last bit announces the next block.
+fn bitmap(base: u8) -> Option<Vec<u8>> {
+    let last = *SUPPORTED.last()?;
+    if base > last {
+        return None;
+    }
+    let mut bits = 0u32;
+    for pid in SUPPORTED {
+        if pid > base && pid - base <= 32 {
+            bits |= 1 << (32 - (pid - base));
+        }
+    }
+    if last > base + 32 {
+        bits |= 1;
+    }
+    Some(bits.to_be_bytes().to_vec())
+}
+
+// Casting a float to an integer in Rust limits it to the integer's range, so these cannot overflow.
+fn byte(value: f64) -> u8 {
+    value.round() as u8
+}
+
+fn percent(value: f64) -> u8 {
+    byte(value * 2.55)
+}
+
+fn celsius(value: f64) -> u8 {
+    byte(value + 40.0)
+}
+
+fn word(value: f64) -> Vec<u8> {
+    (value.round() as u16).to_be_bytes().to_vec()
+}

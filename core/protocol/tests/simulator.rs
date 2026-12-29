@@ -1,0 +1,62 @@
+//! The real session, over real TCP, against the simulator.
+
+use protocol::reply::ReplyError;
+use protocol::session::{CodeKind, Error, Session};
+use sim::server::{Timing, serve};
+use sim::vehicle::Scenario;
+use std::net::TcpListener;
+use std::thread;
+use std::time::Duration;
+use transport::TcpTransport;
+
+fn start_simulator(speed: f64) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let text = include_str!("../../../sim/scenarios/normal_commute.toml");
+    let scenario = Scenario::parse(text).unwrap();
+    let timing = Timing {
+        speed,
+        reply_delay: Duration::ZERO,
+    };
+    thread::spawn(move || serve(listener, scenario, timing));
+    addr
+}
+
+fn connect(addr: &str) -> Session<TcpTransport> {
+    Session::new(TcpTransport::connect(addr, Duration::from_secs(5)).unwrap())
+}
+
+#[test]
+fn connects_identifies_the_car_and_reads_every_supported_pid() {
+    let mut car = connect(&start_simulator(1.0));
+    let info = car.initialize().unwrap();
+    assert!(info.version.starts_with("ELM327"), "{info:?}");
+    assert_eq!(info.protocol, "6");
+    assert_eq!(car.vin().unwrap(), "SIMULATEDJETTA001");
+
+    let pids = car.supported_pids().unwrap();
+    assert!(pids.contains(&0x0C) && pids.contains(&0x68) && pids.contains(&0x9D));
+    assert!(!pids.contains(&0x10), "this car has no MAF");
+    for pid in pids.into_iter().filter(|p| *p != 0x01) {
+        assert!(!car.read(pid).unwrap().is_empty(), "{pid:02X}");
+    }
+    assert!(car.trouble_codes(CodeKind::Stored).unwrap().is_empty());
+    assert!(car.trouble_codes(CodeKind::Pending).unwrap().is_empty());
+    assert!(!car.monitor_status().unwrap().mil_on);
+    assert!((11.0..15.0).contains(&car.adapter_voltage().unwrap()));
+}
+
+#[test]
+fn sees_the_engine_warm_up_and_then_switch_off() {
+    let mut car = connect(&start_simulator(1000.0));
+    car.initialize().unwrap();
+    let cold = car.read(0x05).unwrap()[0].value;
+    thread::sleep(Duration::from_millis(800));
+    let warm = car.read(0x05).unwrap()[0].value;
+    assert!(cold < 60.0 && warm > 80.0, "{cold} then {warm}");
+    thread::sleep(Duration::from_millis(700));
+    assert!(matches!(
+        car.read(0x0C),
+        Err(Error::Reply(ReplyError::NoData))
+    ));
+}

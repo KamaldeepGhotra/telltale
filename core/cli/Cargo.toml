@@ -1,0 +1,18 @@
+[package]
+name = "cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "obd-live"
+path = "src/main.rs"
+
+[dependencies]
+protocol = { path = "../protocol" }
+transport = { path = "../transport" }
+btleplug = "0.13"
+futures = { version = "0.3", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+sim = { path = "../../sim" }
