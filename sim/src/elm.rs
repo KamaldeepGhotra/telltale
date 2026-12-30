@@ -11,6 +11,8 @@ const SUPPORTED: [u8; 18] = [
     0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x46,
     0x68, 0x9D,
 ];
+/// Self-test results: misfire counts of cylinders 1 to 4. Not confirmed on the real car yet.
+const SELF_TESTS: [u8; 4] = [0xA2, 0xA3, 0xA4, 0xA5];
 const PADDING: u8 = 0xAA;
 
 pub struct Elm327 {
@@ -147,7 +149,7 @@ impl Elm327 {
                     "01" => self
                         .live_data(pid)
                         .map(|data| [vec![0x41, pid], data].concat()),
-                    "06" => None,
+                    "06" => self_test(pid).map(|data| [vec![0x46], data].concat()),
                     "09" => self.vehicle_info(pid),
                     _ => return None,
                 }
@@ -177,7 +179,7 @@ impl Elm327 {
 
     fn live_data(&self, pid: u8) -> Option<Vec<u8>> {
         if pid % 0x20 == 0 {
-            return bitmap(pid);
+            return bitmap(&SUPPORTED, pid);
         }
         if !SUPPORTED.contains(&pid) {
             return None;
@@ -264,14 +266,26 @@ impl Elm327 {
     }
 }
 
+/// Two results per cylinder: the average of the last ten drives (0B) and the last or current drive
+/// (0C). Both are plain counts (24): zero misfires, with 0 to FFFF allowed.
+fn self_test(id: u8) -> Option<Vec<u8>> {
+    if id % 0x20 == 0 {
+        return bitmap(&SELF_TESTS, id).map(|bits| [vec![id], bits].concat());
+    }
+    let result = |test| [id, test, 0x24, 0, 0, 0, 0, 0xFF, 0xFF];
+    SELF_TESTS
+        .contains(&id)
+        .then(|| [result(0x0B), result(0x0C)].concat())
+}
+
 /// One bit per PID from `base + 1` to `base + 32`. The last bit announces the next block.
-fn bitmap(base: u8) -> Option<Vec<u8>> {
-    let last = *SUPPORTED.last()?;
+fn bitmap(supported: &[u8], base: u8) -> Option<Vec<u8>> {
+    let last = *supported.last()?;
     if base > last {
         return None;
     }
     let mut bits = 0u32;
-    for pid in SUPPORTED {
+    for &pid in supported {
         if pid > base && pid - base <= 32 {
             bits |= 1 << (32 - (pid - base));
         }

@@ -62,7 +62,7 @@ fn searches_only_on_the_first_request() {
 #[test]
 fn says_no_data_for_pids_the_real_car_did_not_list() {
     let mut elm = quiet_adapter();
-    for cmd in ["010F", "0110", "011F", "015C", "015E", "0600"] {
+    for cmd in ["010F", "0110", "011F", "015C", "015E", "0601"] {
         assert_eq!(elm.handle(cmd), "NO DATA\r\r>", "{cmd}");
     }
 }

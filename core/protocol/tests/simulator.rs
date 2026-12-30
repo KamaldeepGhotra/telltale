@@ -60,3 +60,16 @@ fn sees_the_engine_warm_up_and_then_switch_off() {
         Err(Error::Reply(ReplyError::NoData))
     ));
 }
+
+#[test]
+fn reads_misfire_counts_for_every_cylinder() {
+    let mut car = connect(&start_simulator(1.0));
+    car.initialize().unwrap();
+    let ids: Vec<u8> = car.supported_self_tests().unwrap().into_iter().collect();
+    assert_eq!(ids, [0xA2, 0xA3, 0xA4, 0xA5]);
+    for id in ids {
+        let results = car.self_test(id).unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| r.value == 0 && r.max == 0xFFFF));
+    }
+}

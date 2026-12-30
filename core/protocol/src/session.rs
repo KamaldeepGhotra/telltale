@@ -1,7 +1,7 @@
 //! A conversation with one adapter: set it up, then ask questions.
 
 use crate::allowlist::is_allowed;
-use crate::decode::{self, MonitorStatus, Reading};
+use crate::decode::{self, MonitorStatus, Reading, SelfTestResult};
 use crate::reply::{self, ReplyError};
 use std::collections::BTreeSet;
 use transport::{Transport, TransportError};
@@ -98,15 +98,26 @@ impl<T: Transport> Session<T> {
         }
     }
 
-    /// Asks the car which PIDs it supports. The last PID of each block of 32 says whether there is
-    /// another block. PIDs above C0 are not used in this project.
+    /// Asks the car which PIDs it supports.
     pub fn supported_pids(&mut self) -> Result<BTreeSet<u8>, Error> {
+        self.supported("01")
+    }
+
+    /// Asks the car which self-test results (mode 06) it offers. A2 to A5 are the misfire counts of
+    /// cylinders 1 to 4.
+    pub fn supported_self_tests(&mut self) -> Result<BTreeSet<u8>, Error> {
+        self.supported("06")
+    }
+
+    /// The last number of each block of 32 says whether there is another block. Numbers above C0
+    /// are not used in this project.
+    fn supported(&mut self, mode: &str) -> Result<BTreeSet<u8>, Error> {
         let mut pids = BTreeSet::new();
         for base in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0] {
             if base != 0 && !pids.remove(&base) {
                 break;
             }
-            for data in self.live_data(base)? {
+            for data in self.answers(&format!("{mode}{base:02X}"))? {
                 pids.extend(decode::supported_pids(base, &data));
             }
         }
@@ -119,6 +130,20 @@ impl<T: Transport> Session<T> {
         let data = self.live_data(pid)?.swap_remove(0);
         decode::pid(pid, &data)
             .ok_or_else(|| unexpected(&format!("01{pid:02X}"), &format!("{data:02X?}")))
+    }
+
+    /// Reads the stored results of one self-test. This does not start a test.
+    pub fn self_test(&mut self, monitor: u8) -> Result<Vec<SelfTestResult>, Error> {
+        let command = format!("06{monitor:02X}");
+        let mut results = Vec::new();
+        for rest in self.answers(&command)? {
+            // `answers` removed the monitor number from the first result. Put it back.
+            let data = [&[monitor], &rest[..]].concat();
+            let one = decode::self_test(monitor, &data)
+                .ok_or_else(|| unexpected(&command, &format!("{data:02X?}")))?;
+            results.extend(one);
+        }
+        Ok(results)
     }
 
     /// Trouble codes from every control unit that answers the standard request.

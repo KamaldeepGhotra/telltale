@@ -2,17 +2,19 @@
 //!
 //! Usage: obd-live [address | ble] [number of samples] [--record new-file]
 //!
+//! Press Enter while it runs to read trouble codes and misfire counts again.
 //! An address reaches the simulator. `ble` reaches the real adapter over Bluetooth.
 
 mod ble;
 mod record;
 
-use protocol::decode;
+use protocol::decode::{self, SelfTestResult};
 use protocol::session::{CodeKind, Error, Session};
 use record::Recorder;
 use std::fmt::Debug;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 use transport::{TcpTransport, Transport, TransportError};
@@ -83,17 +85,21 @@ fn run(transport: impl Transport, samples: usize) -> Result<(), Error> {
     let list: Vec<String> = supported.iter().map(|p| format!("{p:02X}")).collect();
     println!("PIDs      {}", list.join(" "));
     show("VIN", car.vin())?;
-    show("Stored", car.trouble_codes(CodeKind::Stored))?;
-    show("Pending", car.trouble_codes(CodeKind::Pending))?;
-    show("Monitors", car.monitor_status())?;
+    check_health(&mut car)?;
 
     let readable: Vec<u8> = supported
         .into_iter()
         .filter(|p| decode::is_known(*p))
         .collect();
+    let enter = watch_for_enter();
+    println!("\nPress Enter to read codes and misfire counts again. Only do this while parked.");
     for sample in 0..samples {
         if sample > 0 {
             thread::sleep(Duration::from_secs(1));
+        }
+        if enter.try_iter().count() > 0 {
+            println!();
+            check_health(&mut car)?;
         }
         println!(
             "\n{:<30}{:>10.1} V",
@@ -120,6 +126,59 @@ fn run(transport: impl Transport, samples: usize) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Reading the keyboard waits until something is typed, so it needs its own thread.
+fn watch_for_enter() -> mpsc::Receiver<()> {
+    let (pressed, enter) = mpsc::channel();
+    thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            if line.is_err() || pressed.send(()).is_err() {
+                break;
+            }
+        }
+    });
+    enter
+}
+
+/// Trouble codes, self-test status and misfire counts.
+fn check_health<T: Transport>(car: &mut Session<T>) -> Result<(), Error> {
+    show("Stored", car.trouble_codes(CodeKind::Stored))?;
+    show("Pending", car.trouble_codes(CodeKind::Pending))?;
+    show("Monitors", car.monitor_status())?;
+
+    let tests = match car.supported_self_tests() {
+        Ok(tests) => tests,
+        other => return show("Tests", other),
+    };
+    let list: Vec<String> = tests.iter().map(|t| format!("{t:02X}")).collect();
+    println!("Tests     {}", list.join(" "));
+    for cylinder in 1..=4 {
+        let test = 0xA1 + cylinder;
+        if !tests.contains(&test) {
+            println!("Cylinder {cylinder}: this car does not offer misfire counts");
+            continue;
+        }
+        match car.self_test(test) {
+            Ok(results) => {
+                for r in results {
+                    println!("Cylinder {cylinder}: {}", describe(&r));
+                }
+            }
+            other => show(&format!("Cylinder {cylinder}: "), other)?,
+        }
+    }
+    Ok(())
+}
+
+/// Names the two standard misfire results. Anything else is shown as raw numbers.
+fn describe(r: &SelfTestResult) -> String {
+    const COUNT: u8 = 0x24;
+    match (r.test, r.unit) {
+        (0x0B, COUNT) => format!("{} misfires, average of last ten drives", r.value),
+        (0x0C, COUNT) => format!("{} misfires, this or last drive", r.value),
+        _ => format!("{r:02X?}"),
+    }
 }
 
 /// Prints an answer. A question the car does not answer is worth noting, but only a lost

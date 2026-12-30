@@ -16,6 +16,17 @@ pub struct MonitorStatus {
     pub incomplete: Vec<&'static str>,
 }
 
+/// One result of a self-test the car runs on its own (mode 06). The numbers are raw: `unit` is the
+/// standard's code for their scaling.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelfTestResult {
+    pub test: u8,
+    pub unit: u8,
+    pub value: u16,
+    pub min: u16,
+    pub max: u16,
+}
+
 /// Decodes the data bytes that follow `41 <pid>`.
 /// Returns `None` if we have no formula for the PID or the data is too short.
 pub fn pid(pid: u8, data: &[u8]) -> Option<Vec<Reading>> {
@@ -119,6 +130,25 @@ pub fn monitor_status(data: &[u8]) -> Option<MonitorStatus> {
         code_count: u32::from(a & 0x7F),
         incomplete,
     })
+}
+
+/// Decodes a mode 06 reply without its first byte. Every result takes 9 bytes and repeats the
+/// number of the monitor it belongs to.
+pub fn self_test(monitor: u8, data: &[u8]) -> Option<Vec<SelfTestResult>> {
+    data.chunks(9)
+        .map(|chunk| match *chunk {
+            [id, test, unit, v1, v2, min1, min2, max1, max2] if id == monitor => {
+                Some(SelfTestResult {
+                    test,
+                    unit,
+                    value: u16::from_be_bytes([v1, v2]),
+                    min: u16::from_be_bytes([min1, min2]),
+                    max: u16::from_be_bytes([max1, max2]),
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// Each bit stands for one PID, starting at `base + 1` with the highest bit of the first byte.

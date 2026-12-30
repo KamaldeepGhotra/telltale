@@ -159,3 +159,44 @@ fn combines_monitor_status_from_every_control_unit() {
     assert!(status.mil_on);
     assert_eq!(status.code_count, 1);
 }
+
+#[test]
+fn lists_supported_self_tests() {
+    let (mut s, sent) = session(&[
+        ("0600", "460080000001\r\r"), // 01 and the next page
+        ("0620", "462000000001\r\r"),
+        ("0640", "464000000001\r\r"),
+        ("0660", "466000000001\r\r"),
+        ("0680", "468000000001\r\r"),
+        ("06A0", "46A078000000\r\r"), // A2 to A5, one per cylinder
+    ]);
+    let ids: Vec<u8> = s.supported_self_tests().unwrap().into_iter().collect();
+    assert_eq!(ids, [0x01, 0xA2, 0xA3, 0xA4, 0xA5]);
+    assert_eq!(sent.borrow().len(), 6);
+}
+
+#[test]
+fn reads_every_result_of_a_self_test() {
+    // Two results of 9 bytes each after the 46, then padding.
+    let reply = "013\r0:46A20B240001\r1:0000FFFFA20C24\r2:01020003FFFEAA\r\r";
+    let (mut s, _) = session(&[("06A2", reply)]);
+    let results = s.self_test(0xA2).unwrap();
+    let numbers: Vec<_> = results
+        .iter()
+        .map(|r| (r.test, r.unit, r.value, r.min, r.max))
+        .collect();
+    assert_eq!(
+        numbers,
+        [(0x0B, 0x24, 1, 0, 0xFFFF), (0x0C, 0x24, 0x0102, 3, 0xFFFE)]
+    );
+}
+
+#[test]
+fn a_damaged_self_test_reply_is_an_error() {
+    let cut_short = "46A20B2400\r\r";
+    let other_monitor_inside = "013\r0:46A20B240001\r1:0000FFFFA30C24\r2:01020003FFFEAA\r\r";
+    for reply in [cut_short, other_monitor_inside] {
+        let (mut s, _) = session(&[("06A2", reply)]);
+        assert!(matches!(s.self_test(0xA2), Err(Error::Unexpected { .. })));
+    }
+}

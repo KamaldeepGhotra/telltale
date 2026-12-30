@@ -3,7 +3,7 @@ use sim::vehicle::Scenario;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -156,4 +156,35 @@ fn never_overwrites_an_earlier_recording() {
         .unwrap();
     assert!(!output.status.success());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "earlier drive");
+}
+
+#[test]
+fn prints_misfire_counts() {
+    let text = obd_live(&[&start_simulator(1.0), "0"]);
+    assert!(text.contains("Tests     A2 A3 A4 A5"), "{text}");
+    assert_eq!(text.matches("misfires, this or last drive").count(), 4);
+}
+
+#[test]
+fn a_car_without_self_test_results_is_not_a_failure() {
+    let text = obd_live(&[&start_scripted("410C0BC4"), "1"]);
+    assert!(text.contains("Tests     Reply(NoData)"), "{text}");
+    assert!(text.contains("753.0 rpm"), "{text}");
+}
+
+#[test]
+fn reads_codes_again_when_enter_is_pressed() {
+    let mut tool = Command::new(env!("CARGO_BIN_EXE_obd-live"))
+        .args([&start_simulator(1.0), "3"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    tool.stdin.take().unwrap().write_all(b"\n").unwrap();
+    let output = tool.wait_with_output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{text}");
+    for label in ["Stored", "Pending", "Monitors", "Tests"] {
+        assert_eq!(text.matches(label).count(), 2, "{label} in:\n{text}");
+    }
 }
