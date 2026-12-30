@@ -1,0 +1,121 @@
+import XCTest
+@testable import Telltale
+
+/// Plays an adapter that answers from a script and then loses the connection.
+private final class FakeLink: AdapterLink {
+    var onReady: () -> Void = {}
+    var onBytes: (Data) -> Void = { _ in }
+    var onLost: (String) -> Void = { _ in }
+    var sent: [String] = []
+    var closed = false
+    var reply: (String) -> String? = { _ in nil }
+
+    func open() { DispatchQueue.main.async { self.onReady() } }
+    func close() { closed = true }
+    func send(_ bytes: Data) {
+        let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        sent.append(line)
+        guard let reply = reply(line) else { return onLost("lost") }
+        // One byte at a time, to be harder than Bluetooth.
+        for byte in "\(reply)\r\r>".utf8 { onBytes(Data([byte])) }
+    }
+}
+
+@MainActor
+final class TelltaleTests: XCTestCase {
+    private var database = ""
+
+    override func setUp() async throws {
+        database = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).sqlite").path()
+    }
+
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    /// Enough of a running car for the recorder to start a trip.
+    private func car(_ line: String) -> String? {
+        switch line {
+        case "ATZ": "ELM327 v2.3"
+        case "ATDPN": "6"
+        case "ATRV": "14.1V"
+        case _ where line.hasPrefix("AT"): "OK"
+        case "0100": "410008180000" // coolant, engine speed, vehicle speed
+        case "0101": "410100000000"
+        case "0105": "410582"
+        case "010C": "410C0BC4"
+        case "010D": "410D32"
+        case "03": "4300"
+        case "07": "47010301"
+        case "0902": "014\r0:49020153494D\r1:554C415445444A\r2:45545441303031"
+        default: "NO DATA"
+        }
+    }
+
+    func testADriveIsShownLiveAndSaved() async throws {
+        let link = FakeLink()
+        link.reply = car
+        let drive = Drive(database: database)
+        drive.start(over: link)
+        try await wait("live values") { drive.live.speedKmh == 50 && drive.live.coolantC == 90 }
+        XCTAssertEqual(drive.live.rpm, 753)
+        drive.stop()
+        try await wait("saved") { !drive.active }
+        XCTAssertNil(drive.problem)
+        XCTAssertNil(drive.live.speedKmh, "an old speed must not look current")
+        XCTAssertTrue(link.closed)
+
+        let history = try History.open(database: database)
+        XCTAssertNotNil(try history.trips().first?.endTs)
+        XCTAssertEqual(try history.health()?.codes.map(\.code), ["P0301"])
+    }
+
+    func testALostConnectionIsExplainedAndTheTripIsKept() async throws {
+        let link = FakeLink()
+        let drive = Drive(database: database)
+        link.reply = { [unowned self, unowned drive] line in drive.live.speedKmh == nil ? self.car(line) : nil }
+        drive.start(over: link)
+        try await wait("ended") { !drive.active }
+        XCTAssertEqual(drive.problem, "lost")
+        XCTAssertEqual(try History.open(database: database).trips().count, 1)
+    }
+
+    func testStoppingBeforeTheAdapterIsFoundEndsCleanly() {
+        final class Silent: AdapterLink {
+            var onReady: () -> Void = {}
+            var onBytes: (Data) -> Void = { _ in }
+            var onLost: (String) -> Void = { _ in }
+            func open() {}
+            func send(_ bytes: Data) {}
+            func close() {}
+        }
+        let drive = Drive(database: database)
+        drive.start(over: Silent())
+        XCTAssertTrue(drive.active)
+        drive.stop()
+        XCTAssertFalse(drive.active)
+    }
+
+    func testEveryCodeHasAReadableExplanation() {
+        XCTAssertGreaterThan(CodeText.all.count, 40)
+        for (code, text) in CodeText.all {
+            XCTAssertNotNil(code.wholeMatch(of: /P[0-3][0-9A-F]{3}/), code)
+            XCTAssertFalse(text.title.isEmpty || text.meaning.isEmpty, code)
+        }
+    }
+
+    func testThinningAChartKeepsSpikes() {
+        var points = (0..<10_000).map { Point(ts: Double($0), value: 1) }
+        points[4321].value = 99
+        let thinned = thin(points)
+        XCTAssertLessThanOrEqual(thinned.count, 400)
+        XCTAssertTrue(thinned.contains { $0.value == 99 })
+        XCTAssertTrue(zip(thinned, thinned.dropFirst()).allSatisfy { $0.ts < $1.ts })
+    }
+
+    func testDrivesAreLeftOutOfBackups() throws {
+        let folder = URL(filePath: Database.path).deletingLastPathComponent()
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+}

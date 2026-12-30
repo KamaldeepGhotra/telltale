@@ -1,0 +1,121 @@
+import Charts
+import SwiftUI
+
+struct TripsView: View {
+    @State private var trips: [Trip] = []
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List(trips, id: \.id) { trip in
+                NavigationLink {
+                    TripView(trip: trip)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(date(trip.startTs)).font(.headline)
+                        Text(summary(trip)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .overlay {
+                if let problem {
+                    ContentUnavailableView("Could not read trips", systemImage: "exclamationmark.triangle", description: Text(problem))
+                } else if trips.isEmpty {
+                    ContentUnavailableView("No trips yet", systemImage: "road.lanes", description: Text("Connect on the Live screen before you start the engine."))
+                }
+            }
+            .navigationTitle("Trips")
+            .onAppear(perform: load)
+            .refreshable { load() }
+        }
+    }
+
+    private func load() {
+        do {
+            trips = try History.open(database: Database.path).trips()
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+func date(_ timestamp: Double) -> String {
+    Date(timeIntervalSince1970: timestamp).formatted(date: .abbreviated, time: .shortened)
+}
+
+func summary(_ trip: Trip) -> String {
+    guard let end = trip.endTs else { return "Recording now" }
+    let minutes = number((end - trip.startTs) / 60)
+    return "\(number(trip.distanceKm, digits: 1)) km in \(minutes) min"
+}
+
+struct TripView: View {
+    let trip: Trip
+
+    private struct Series: Identifiable {
+        let id: String
+        let title: String
+        let points: [Point]
+    }
+
+    @State private var series: [Series] = []
+    @State private var problem: String?
+
+    /// Names as the Rust core stores them, with the title to show.
+    private let signals = [
+        ("vehicle speed", "Speed, km/h"),
+        ("engine speed", "Engine speed, rpm"),
+        ("coolant temp", "Coolant, °C"),
+        ("control module voltage", "Voltage, V"),
+        ("long-term fuel trim", "Long-term fuel trim, %"),
+    ]
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("Distance", value: "\(number(trip.distanceKm, digits: 1)) km")
+                LabeledContent("Fuel (unverified)", value: "\(number(trip.fuelUsedL, digits: 2)) L")
+            } footer: {
+                Text("The car's own fuel signal looks too high. Do not rely on this number yet.")
+            }
+            if let problem { Text(problem).foregroundStyle(.red) }
+            ForEach(series) { series in
+                Section(series.title) {
+                    Chart(series.points, id: \.ts) { point in
+                        LineMark(x: .value("Minutes", (point.ts - trip.startTs) / 60), y: .value(series.title, point.value))
+                    }
+                    .chartXAxisLabel("minutes")
+                    .frame(height: 160)
+                }
+            }
+        }
+        .navigationTitle(date(trip.startTs))
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            do {
+                let history = try History.open(database: Database.path)
+                series = try signals.compactMap { signal, title in
+                    let points = thin(try history.samples(trip: trip.id, signal: signal))
+                    return points.isEmpty ? nil : Series(id: signal, title: title, points: points)
+                }
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// A chart is a few hundred pixels wide. Keeping the lowest and highest value of each group means
+/// that short spikes stay visible.
+func thin(_ points: [Point], groups: Int = 200) -> [Point] {
+    guard points.count > groups * 2 else { return points }
+    let size = (points.count + groups - 1) / groups
+    return stride(from: 0, to: points.count, by: size).flatMap { start -> [Point] in
+        let group = points[start..<min(start + size, points.count)]
+        let low = group.min { $0.value < $1.value }!
+        let high = group.max { $0.value < $1.value }!
+        if low.ts == high.ts { return [low] }
+        return low.ts < high.ts ? [low, high] : [high, low]
+    }
+}

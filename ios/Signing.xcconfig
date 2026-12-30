@@ -1,0 +1,3 @@
+// To run on a phone, create Local.xcconfig next to this file with one line:
+// DEVELOPMENT_TEAM = <your team id>
+#include? "Local.xcconfig"

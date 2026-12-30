@@ -293,7 +293,7 @@ Each insight has: `kind`, `severity` (info / watch / act soon), `confidence`, pl
 - **TCP transport** for the simulator (dev builds only).
 - **Screens:**
   - **Live:** big, glanceable numbers (speed, RPM, coolant, voltage, fuel trim), connection status. Large text, minimal interaction (driver safety).
-  - **Trips:** list + detail with a route map colored by fuel use or load.
+  - **Trips:** list + detail with charts. A route map colored by fuel use or load comes later.
   - **Health:** codes (stored/pending) with plain-English explanations, readiness, BaselineStatus, battery card.
   - **Insights:** ranked insight cards with evidence charts (Swift Charts), "normal range" bands from this car's baseline, health timelines.
   - **Settings:** fuel price, units, data export (CSV/SQLite), delete data.
@@ -382,7 +382,4 @@ See §14. ✅ Real car connection works from a laptop or phone test path; suppor
 ---
 
 ## 16. Open questions
-- Final project/app name.
 - Fuel price source: manual entry (default) vs something else later.
-- Units: metric by default (km, L/100 km, °C) — confirm.
-- Which FFI transport pattern (callback vs byte pump); trade-offs are in `docs/DECISIONS.md`.

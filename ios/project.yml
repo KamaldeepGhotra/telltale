@@ -1,0 +1,45 @@
+name: Telltale
+options:
+  bundleIdPrefix: io.github.kamaldeepghotra
+  deploymentTarget:
+    iOS: "18.0"
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  SWIFT_VERSION: "5.0"
+  TARGETED_DEVICE_FAMILY: "1"
+  # The Rust core is built for Apple silicon Macs only.
+  "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+targets:
+  Telltale:
+    type: application
+    platform: iOS
+    sources:
+      - Telltale
+      - path: Generated/telltale.swift
+    dependencies:
+      - framework: Generated/TelltaleCore.xcframework
+        embed: false
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Telltale
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSBluetoothAlwaysUsageDescription: Telltale reads your car's data through the Bluetooth adapter in its diagnostic port.
+  TelltaleTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [TelltaleTests]
+    dependencies:
+      - target: Telltale
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Telltale:
+    build:
+      targets:
+        Telltale: all
+    test:
+      targets: [TelltaleTests]

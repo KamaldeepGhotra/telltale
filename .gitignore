@@ -2,3 +2,8 @@ target/
 .DS_Store
 # Logged drives hold the real VIN.
 *.sqlite*
+# Made by tools/build-xcframework.sh.
+ios/Generated/
+ios/*.xcodeproj/
+# Personal signing settings.
+ios/Local.xcconfig

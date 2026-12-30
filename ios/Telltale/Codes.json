@@ -1,0 +1,232 @@
+{
+  "P0087": {
+    "title": "Fuel pressure too low",
+    "meaning": "The fuel pump, the filter or a pressure sensor can cause this. The engine may lose power.",
+    "urgency": "now"
+  },
+  "P0088": {
+    "title": "Fuel pressure too high",
+    "meaning": "The pressure regulator or a sensor can cause this.",
+    "urgency": "soon"
+  },
+  "P0101": {
+    "title": "Air-flow signal not plausible",
+    "meaning": "The air-flow sensor, a dirty filter or an air leak can cause this.",
+    "urgency": "soon"
+  },
+  "P0106": {
+    "title": "Intake pressure signal not plausible",
+    "meaning": "The pressure sensor or an air leak can cause this.",
+    "urgency": "soon"
+  },
+  "P0112": {
+    "title": "Intake air temperature signal too low",
+    "meaning": "The sensor or its wiring can cause this.",
+    "urgency": "watch"
+  },
+  "P0113": {
+    "title": "Intake air temperature signal too high",
+    "meaning": "The sensor or its wiring can cause this.",
+    "urgency": "watch"
+  },
+  "P0117": {
+    "title": "Coolant temperature signal too low",
+    "meaning": "The sensor or its wiring can cause this. The temperature shown may be wrong.",
+    "urgency": "soon"
+  },
+  "P0118": {
+    "title": "Coolant temperature signal too high",
+    "meaning": "The sensor or its wiring can cause this. The temperature shown may be wrong.",
+    "urgency": "soon"
+  },
+  "P0121": {
+    "title": "Throttle position signal not plausible",
+    "meaning": "The throttle body or its wiring can cause this.",
+    "urgency": "soon"
+  },
+  "P0125": {
+    "title": "Engine warms up too slowly for fuel control",
+    "meaning": "A thermostat stuck open or low coolant can cause this.",
+    "urgency": "soon"
+  },
+  "P0128": {
+    "title": "Engine stays too cold",
+    "meaning": "The coolant does not reach its normal temperature. A thermostat stuck open is a common cause.",
+    "urgency": "soon"
+  },
+  "P0130": {
+    "title": "Oxygen sensor before the catalyst: fault",
+    "meaning": "The sensor or its wiring can cause this. Fuel use may rise.",
+    "urgency": "soon"
+  },
+  "P0133": {
+    "title": "Oxygen sensor before the catalyst: slow",
+    "meaning": "The sensor reacts slowly, often because of age. Fuel use may rise.",
+    "urgency": "watch"
+  },
+  "P0135": {
+    "title": "Oxygen sensor heater before the catalyst: fault",
+    "meaning": "The heater inside the sensor or its wiring can cause this.",
+    "urgency": "soon"
+  },
+  "P0141": {
+    "title": "Oxygen sensor heater after the catalyst: fault",
+    "meaning": "The heater inside the sensor or its wiring can cause this.",
+    "urgency": "watch"
+  },
+  "P0171": {
+    "title": "Too much air or too little fuel",
+    "meaning": "The engine has to add extra fuel. A small air leak, weak fuel pressure or a sensor can cause this.",
+    "urgency": "soon"
+  },
+  "P0172": {
+    "title": "Too much fuel or too little air",
+    "meaning": "The engine has to cut fuel. A leaking injector, high fuel pressure or a sensor can cause this.",
+    "urgency": "soon"
+  },
+  "P0201": {
+    "title": "Injector circuit, cylinder 1",
+    "meaning": "The injector or its wiring can cause this.",
+    "urgency": "now"
+  },
+  "P0202": {
+    "title": "Injector circuit, cylinder 2",
+    "meaning": "The injector or its wiring can cause this.",
+    "urgency": "now"
+  },
+  "P0203": {
+    "title": "Injector circuit, cylinder 3",
+    "meaning": "The injector or its wiring can cause this.",
+    "urgency": "now"
+  },
+  "P0204": {
+    "title": "Injector circuit, cylinder 4",
+    "meaning": "The injector or its wiring can cause this.",
+    "urgency": "now"
+  },
+  "P0217": {
+    "title": "Engine too hot",
+    "meaning": "Stop where it is safe, switch off and let the engine cool. Driving on can destroy it.",
+    "urgency": "now"
+  },
+  "P0234": {
+    "title": "Turbo pressure too high",
+    "meaning": "The turbocharger gives more pressure than requested. The wastegate or a sensor can cause this. Drive gently until it is checked.",
+    "urgency": "now"
+  },
+  "P0299": {
+    "title": "Turbo pressure too low",
+    "meaning": "The turbocharger gives less pressure than requested. A loose hose, a leak or the wastegate can cause this.",
+    "urgency": "soon"
+  },
+  "P0300": {
+    "title": "Misfire in several cylinders",
+    "meaning": "The engine burns fuel unevenly. Spark plugs, ignition coils, injectors or an air leak can cause this. If the check-engine light flashes, ease off and stop driving soon, because it can damage the catalytic converter.",
+    "urgency": "now"
+  },
+  "P0301": {
+    "title": "Misfire in cylinder 1",
+    "meaning": "The engine burns fuel unevenly. Spark plugs, ignition coils, injectors or an air leak can cause this. If the check-engine light flashes, ease off and stop driving soon, because it can damage the catalytic converter.",
+    "urgency": "now"
+  },
+  "P0302": {
+    "title": "Misfire in cylinder 2",
+    "meaning": "The engine burns fuel unevenly. Spark plugs, ignition coils, injectors or an air leak can cause this. If the check-engine light flashes, ease off and stop driving soon, because it can damage the catalytic converter.",
+    "urgency": "now"
+  },
+  "P0303": {
+    "title": "Misfire in cylinder 3",
+    "meaning": "The engine burns fuel unevenly. Spark plugs, ignition coils, injectors or an air leak can cause this. If the check-engine light flashes, ease off and stop driving soon, because it can damage the catalytic converter.",
+    "urgency": "now"
+  },
+  "P0304": {
+    "title": "Misfire in cylinder 4",
+    "meaning": "The engine burns fuel unevenly. Spark plugs, ignition coils, injectors or an air leak can cause this. If the check-engine light flashes, ease off and stop driving soon, because it can damage the catalytic converter.",
+    "urgency": "now"
+  },
+  "P0316": {
+    "title": "Misfire just after starting",
+    "meaning": "The engine ran unevenly during its first turns. Worn spark plugs or a weak coil can cause this.",
+    "urgency": "soon"
+  },
+  "P0325": {
+    "title": "Knock sensor: fault",
+    "meaning": "The sensor or its wiring can cause this. The engine may hold back power to protect itself.",
+    "urgency": "soon"
+  },
+  "P0335": {
+    "title": "Crankshaft position sensor: fault",
+    "meaning": "The engine may stall or not start. The sensor or its wiring can cause this.",
+    "urgency": "now"
+  },
+  "P0340": {
+    "title": "Camshaft position sensor: fault",
+    "meaning": "The engine may be hard to start. The sensor or its wiring can cause this.",
+    "urgency": "soon"
+  },
+  "P0420": {
+    "title": "Catalytic converter works poorly",
+    "meaning": "The converter may be worn, but an exhaust leak or a sensor can look the same.",
+    "urgency": "soon"
+  },
+  "P0441": {
+    "title": "Fuel vapour system: wrong flow",
+    "meaning": "The purge valve or a hose can cause this. The car is usually fine to drive.",
+    "urgency": "watch"
+  },
+  "P0442": {
+    "title": "Fuel vapour system: small leak",
+    "meaning": "A loose or worn fuel cap is a common cause. The car is usually fine to drive.",
+    "urgency": "watch"
+  },
+  "P0455": {
+    "title": "Fuel vapour system: large leak",
+    "meaning": "Check that the fuel cap is closed properly. The car is usually fine to drive.",
+    "urgency": "watch"
+  },
+  "P0456": {
+    "title": "Fuel vapour system: very small leak",
+    "meaning": "A worn fuel cap seal is a common cause. The car is usually fine to drive.",
+    "urgency": "watch"
+  },
+  "P0501": {
+    "title": "Vehicle speed signal not plausible",
+    "meaning": "A wheel speed sensor or its wiring can cause this.",
+    "urgency": "soon"
+  },
+  "P0506": {
+    "title": "Idle speed too low",
+    "meaning": "A dirty throttle body or an air leak can cause this.",
+    "urgency": "watch"
+  },
+  "P0507": {
+    "title": "Idle speed too high",
+    "meaning": "An air leak or a dirty throttle body can cause this.",
+    "urgency": "watch"
+  },
+  "P0562": {
+    "title": "Voltage too low",
+    "meaning": "The battery or the alternator may be weak. A free battery test is a good first step.",
+    "urgency": "soon"
+  },
+  "P0563": {
+    "title": "Voltage too high",
+    "meaning": "The alternator may be charging too strongly.",
+    "urgency": "soon"
+  },
+  "P0700": {
+    "title": "Transmission reports a fault",
+    "meaning": "The details are stored in the transmission's own computer. A workshop can read them.",
+    "urgency": "soon"
+  },
+  "P2187": {
+    "title": "Too much air at idle",
+    "meaning": "The engine has to add extra fuel at idle. A small air leak is a common cause.",
+    "urgency": "soon"
+  },
+  "P2421": {
+    "title": "Fuel vapour vent valve stuck open",
+    "meaning": "The valve or its wiring can cause this. The car is usually fine to drive.",
+    "urgency": "watch"
+  }
+}

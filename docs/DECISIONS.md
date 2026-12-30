@@ -21,6 +21,10 @@
 | 2026-12-29 | Leave a gap of more than 10 s out of distance and fuel | Nothing is known about what happened in between |
 | 2026-12-29 | Use `rusqlite` with SQLite built in | The same SQLite version everywhere, and nothing leaves the device |
 | 2026-12-29 | Database files must end in `.sqlite`, which Git ignores | They hold the real VIN |
+| 2026-12-29 | Swift and Rust exchange plain bytes ("byte pump"); the logger runs on its own thread | Swift never builds a command, so the allowlist stays the only gate. A drive can be tested without Bluetooth, and the existing logger did not need rewriting |
+| 2026-12-29 | App database is left out of iCloud backups | It holds the VIN and every trip. The price: deleting the app deletes the trips |
+| 2026-12-29 | No route map in the first version | It needs location access and is not needed to log a drive |
+| 2026-12-29 | App name Telltale, metric units | Chosen for the first version |
 
 ## Open
 
@@ -31,12 +35,4 @@ about 2.5 times the estimate at warm idle, so driving style does not explain it.
 totals can be corrected later. To settle it: fill the tank, log the driving, fill again and compare.
 Until then, fuel totals are unverified.
 
-**How Rust reaches the Bluetooth transport.** To be decided before Phase 4.
-
-- *Callback:* Rust calls a Swift "send" function and waits for the reply. Simple to read, but it mixes
-  threads and async code across the language boundary.
-- *Byte pump:* Swift feeds received bytes in and takes bytes to send out. Rust does no I/O, so it is
-  easier to test and replay, but it needs an explicit state machine.
-- *Recommendation:* byte pump, because replay testing is central to this project.
-
-**Also open:** final app name, fuel price source, units (metric assumed).
+**Also open:** fuel price source.
