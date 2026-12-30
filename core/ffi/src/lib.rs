@@ -208,6 +208,14 @@ pub struct Health {
     pub codes: Vec<Code>,
 }
 
+/// Finishes trips that were cut off, for example when iOS ended the app. Call this when the app
+/// starts, before recording. Otherwise such a trip would keep saying that it is being recorded.
+#[uniffi::export]
+pub fn finish_interrupted_trips(database: String) -> Result<(), HistoryError> {
+    Store::open(Path::new(&database))?;
+    Ok(())
+}
+
 /// Reads saved drives. Safe to use while a drive is being recorded.
 #[derive(uniffi::Object)]
 pub struct History(Mutex<Store>);

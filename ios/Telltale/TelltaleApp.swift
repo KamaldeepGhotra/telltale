@@ -4,6 +4,11 @@ import SwiftUI
 struct TelltaleApp: App {
     @State private var drive = Drive()
 
+    init() {
+        // If this fails, the Trips screen fails in the same way and shows the reason.
+        try? finishInterruptedTrips(database: Database.path)
+    }
+
     var body: some Scene {
         WindowGroup {
             TabView {

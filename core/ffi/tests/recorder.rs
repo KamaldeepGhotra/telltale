@@ -1,12 +1,14 @@
 //! Uses the app's interface exactly as Swift does, with the simulator in place of Bluetooth.
 
+use logger::store::{NewTrip, Store};
 use sim::elm::Elm327;
 use sim::vehicle::{Scenario, Vehicle};
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use telltale::{DriveState, History, Recorder};
+use telltale::{DriveState, History, Recorder, finish_interrupted_trips};
 
 fn new_file(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -117,4 +119,23 @@ fn looking_at_history_does_not_end_a_trip_in_progress() {
     );
     recorder.stop();
     phone.join().unwrap();
+}
+
+#[test]
+fn a_trip_cut_off_by_the_system_is_finished_when_the_app_starts_again() {
+    let path = new_file("interrupted.sqlite");
+    let mut store = Store::open(Path::new(&path)).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let trip = NewTrip {
+        start_ts: 1000.0,
+        start_coolant_c: None,
+        ambient_c: None,
+    };
+    store.begin_trip(car, &trip).unwrap();
+    drop(store);
+    finish_interrupted_trips(path.clone()).unwrap();
+    let trips = History::open(path).unwrap().trips().unwrap();
+    assert!(trips[0].end_ts.is_some());
 }

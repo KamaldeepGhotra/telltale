@@ -21,6 +21,11 @@ final class BluetoothLink: NSObject, AdapterLink {
     func open() {
         // Asks for permission the first time. Work continues in centralManagerDidUpdateState.
         central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    /// The time limit starts here, so that answering the permission question does not count.
+    private func search() {
+        central?.scanForPeripherals(withServices: [service])
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
             guard let self, !self.ready else { return }
             self.fail("Adapter not found. Check that it is plugged in, the ignition is on, and no other app is using it.")
@@ -49,7 +54,7 @@ final class BluetoothLink: NSObject, AdapterLink {
 extension BluetoothLink: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
-        case .poweredOn: central.scanForPeripherals(withServices: [service])
+        case .poweredOn: search()
         case .poweredOff: fail("Bluetooth is off. Turn it on and try again.")
         case .unauthorized: fail("Telltale may not use Bluetooth. Allow it in Settings > Apps > Telltale.")
         case .unsupported: fail("This device has no Bluetooth Low Energy.")
