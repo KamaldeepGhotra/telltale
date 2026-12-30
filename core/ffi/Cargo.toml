@@ -1,0 +1,27 @@
+[package]
+name = "ffi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "telltale"
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+logger = { path = "../logger" }
+protocol = { path = "../protocol" }
+rusqlite = "0.44"
+transport = { path = "../transport" }
+uniffi = "0.33"
+
+[dev-dependencies]
+sim = { path = "../../sim" }
+
+# Writes the Swift side of the interface. Only needed while building the app.
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]

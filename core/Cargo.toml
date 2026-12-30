@@ -1,3 +1,3 @@
 [workspace]
 resolver = "3"
-members = ["transport", "protocol", "logger", "cli", "../sim"]
+members = ["transport", "protocol", "logger", "ffi", "cli", "../sim"]

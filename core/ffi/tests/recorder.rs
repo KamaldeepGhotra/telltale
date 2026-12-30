@@ -1,0 +1,119 @@
+//! Uses the app's interface exactly as Swift does, with the simulator in place of Bluetooth.
+
+use sim::elm::Elm327;
+use sim::vehicle::{Scenario, Vehicle};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+use telltale::{DriveState, History, Recorder};
+
+fn new_file(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_file(&path);
+    path.to_str().unwrap().to_string()
+}
+
+/// Carries bytes between the recorder and a simulated car whose time runs `speed` times faster.
+/// Replies are cut into small uneven pieces, as over Bluetooth.
+fn carry(recorder: &Arc<Recorder>, speed: f64) -> JoinHandle<()> {
+    let recorder = Arc::clone(recorder);
+    thread::spawn(move || {
+        let text = include_str!("../../../sim/scenarios/normal_commute.toml");
+        let mut elm = Elm327::new(Vehicle::new(Scenario::parse(text).unwrap()));
+        let start = Instant::now();
+        let mut size = 1;
+        while let Some(bytes) = recorder.next_outgoing() {
+            elm.vehicle
+                .advance_to(start.elapsed().as_secs_f64() * speed);
+            let line = String::from_utf8(bytes).unwrap();
+            let mut reply = elm.handle(line.trim_end_matches('\r')).into_bytes();
+            while !reply.is_empty() {
+                size = size % 7 + 1;
+                let rest = reply.split_off(size.min(reply.len()));
+                recorder.feed(reply);
+                reply = rest;
+            }
+        }
+    })
+}
+
+fn wait_for(recorder: &Recorder, state: DriveState) {
+    let begun = Instant::now();
+    while recorder.live().state != state {
+        assert!(
+            begun.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            recorder.live()
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_drive_is_recorded_until_switch_off_and_shown_afterwards() {
+    let path = new_file("drive.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 400.0);
+    wait_for(&recorder, DriveState::Ended);
+    phone.join().unwrap();
+    assert_eq!(recorder.live().problem, None);
+
+    let history = History::open(path).unwrap();
+    let trips = history.trips().unwrap();
+    assert_eq!(trips.len(), 1);
+    assert!(trips[0].end_ts.is_some());
+    let speeds = history
+        .samples(trips[0].id, "vehicle speed".to_string())
+        .unwrap();
+    assert!(speeds.len() > 2 && speeds.is_sorted_by(|a, b| a.ts <= b.ts));
+    let health = history.health().unwrap().unwrap();
+    assert!(health.codes.is_empty() && !health.mil_on);
+}
+
+#[test]
+fn live_values_appear_and_stopping_keeps_the_trip() {
+    let path = new_file("stopped.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 20.0);
+    wait_for(&recorder, DriveState::Running);
+    let begun = Instant::now();
+    while recorder.live().coolant_c.is_none() {
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(recorder.live().rpm.unwrap() > 400.0);
+    recorder.stop();
+    wait_for(&recorder, DriveState::Ended);
+    phone.join().unwrap();
+    assert_eq!(recorder.live().problem, None);
+    let trips = History::open(path).unwrap().trips().unwrap();
+    assert!(trips.len() == 1 && trips[0].end_ts.is_some());
+}
+
+#[test]
+fn a_dropped_connection_is_reported_and_keeps_the_trip() {
+    let path = new_file("dropped.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 20.0);
+    wait_for(&recorder, DriveState::Running);
+    recorder.disconnected();
+    wait_for(&recorder, DriveState::Ended);
+    phone.join().unwrap();
+    assert!(recorder.live().problem.is_some());
+    assert_eq!(History::open(path).unwrap().trips().unwrap().len(), 1);
+}
+
+#[test]
+fn looking_at_history_does_not_end_a_trip_in_progress() {
+    let path = new_file("in-progress.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 20.0);
+    wait_for(&recorder, DriveState::Running);
+    assert_eq!(
+        History::open(path).unwrap().trips().unwrap()[0].end_ts,
+        None
+    );
+    recorder.stop();
+    phone.join().unwrap();
+}

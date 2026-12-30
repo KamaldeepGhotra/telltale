@@ -1,0 +1,268 @@
+//! Everything the iPhone app can call. There is no way to send a command of its own: the app only
+//! carries bytes, and the logger decides what to ask, through the allowlist.
+
+pub mod pump;
+
+use logger::rules::Rules;
+use logger::store::Store;
+use logger::trip::State;
+use logger::{Event, LogError, SystemClock, log_session};
+use protocol::session::{Error, Session};
+use pump::Pump;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+use transport::TransportError;
+
+uniffi::setup_scaffolding!();
+
+/// Finding the car's protocol can take several seconds.
+const REPLY_LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, uniffi::Enum)]
+pub enum DriveState {
+    #[default]
+    Connecting,
+    WaitingForEngine,
+    Running,
+    Paused,
+    /// The connection can be closed. Everything is saved.
+    Ended,
+}
+
+/// The latest value of each signal. `None` means not received yet.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct Live {
+    pub state: DriveState,
+    pub speed_kmh: Option<f64>,
+    pub rpm: Option<f64>,
+    pub coolant_c: Option<f64>,
+    pub voltage: Option<f64>,
+    pub long_trim_pct: Option<f64>,
+    /// Why the drive ended early, in words for the screen.
+    pub problem: Option<String>,
+}
+
+/// Records one drive on its own thread.
+#[derive(uniffi::Object)]
+pub struct Recorder {
+    pump: Pump,
+    live: Arc<Mutex<Live>>,
+    stop: Arc<AtomicBool>,
+}
+
+#[uniffi::export]
+impl Recorder {
+    /// Call this when the adapter is connected and ready for bytes.
+    #[uniffi::constructor]
+    pub fn start(database: String) -> Arc<Self> {
+        let recorder = Arc::new(Self {
+            pump: Pump::new(REPLY_LIMIT),
+            live: Arc::default(),
+            stop: Arc::default(),
+        });
+        let (pump, live) = (recorder.pump.clone(), Arc::clone(&recorder.live));
+        let stop = Arc::clone(&recorder.stop);
+        thread::spawn(move || {
+            let result = record(&database, &pump, &live, &stop);
+            pump.close();
+            let mut live = live.lock().expect("no thread panics here");
+            live.problem = result.err().map(|e| describe(&e));
+            live.state = DriveState::Ended;
+        });
+        recorder
+    }
+
+    /// Waits for bytes to send to the adapter. Returns nothing once the drive is over.
+    /// It blocks, so call it from a background thread.
+    pub fn next_outgoing(&self) -> Option<Vec<u8>> {
+        self.pump.next_outgoing()
+    }
+
+    /// Hands over bytes received from the adapter, in pieces of any size.
+    pub fn feed(&self, bytes: Vec<u8>) {
+        self.pump.feed(&bytes);
+    }
+
+    /// Tells the recorder that the connection is gone.
+    pub fn disconnected(&self) {
+        self.pump.close();
+    }
+
+    /// Ends the drive after the current question. Wait for `Ended` before disconnecting.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn live(&self) -> Live {
+        self.live.lock().expect("no thread panics here").clone()
+    }
+}
+
+fn record(
+    database: &str,
+    pump: &Pump,
+    live: &Mutex<Live>,
+    stop: &AtomicBool,
+) -> Result<(), LogError> {
+    let mut store = Store::open(Path::new(database))?;
+    let on_event = |event: Event| {
+        let mut live = live.lock().expect("no thread panics here");
+        match event {
+            Event::State(state) => {
+                live.state = match state {
+                    State::Waiting => DriveState::WaitingForEngine,
+                    State::Starting | State::Running => DriveState::Running,
+                    State::Paused => DriveState::Paused,
+                    // `Ended` is set only after everything is saved.
+                    State::Closed => live.state,
+                }
+            }
+            Event::Reading(r) => {
+                let slot = match r.signal {
+                    "vehicle speed" => &mut live.speed_kmh,
+                    "engine speed" => &mut live.rpm,
+                    "coolant temp" => &mut live.coolant_c,
+                    "control module voltage" => &mut live.voltage,
+                    "long-term fuel trim" => &mut live.long_trim_pct,
+                    _ => return,
+                };
+                *slot = Some(r.value);
+            }
+        }
+    };
+    let car = Session::new(pump.transport());
+    let clock = SystemClock::default();
+    log_session(car, &mut store, &Rules::default(), &clock, stop, on_event)?;
+    Ok(())
+}
+
+fn describe(error: &LogError) -> String {
+    match error {
+        LogError::Car(Error::Transport(TransportError::Closed)) => {
+            "The connection to the adapter was lost.".to_string()
+        }
+        LogError::Car(Error::Transport(TransportError::Timeout)) => {
+            "The adapter stopped answering.".to_string()
+        }
+        LogError::Car(Error::Reply(_)) => "The car did not answer. Is the ignition on?".to_string(),
+        LogError::Car(e) => format!("Unexpected answer from the adapter: {e:?}"),
+        LogError::Store(e) => format!("Could not save the drive: {e}"),
+    }
+}
+
+#[derive(Debug, uniffi::Error)]
+pub enum HistoryError {
+    Database { reason: String },
+}
+
+impl std::fmt::Display for HistoryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let Self::Database { reason } = self;
+        write!(f, "could not read the saved drives: {reason}")
+    }
+}
+
+impl std::error::Error for HistoryError {}
+
+impl From<rusqlite::Error> for HistoryError {
+    fn from(e: rusqlite::Error) -> Self {
+        let reason = e.to_string();
+        Self::Database { reason }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Trip {
+    pub id: i64,
+    pub start_ts: f64,
+    /// Missing while the trip is being recorded.
+    pub end_ts: Option<f64>,
+    pub distance_km: Option<f64>,
+    /// Not verified: the car's fuel rate looks too high.
+    pub fuel_used_l: Option<f64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Point {
+    pub ts: f64,
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Code {
+    pub code: String,
+    /// "stored" or "pending".
+    pub kind: String,
+    pub first_seen_ts: f64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Health {
+    pub checked_ts: f64,
+    pub mil_on: bool,
+    /// Names of self-tests that have not finished.
+    pub incomplete: String,
+    pub codes: Vec<Code>,
+}
+
+/// Reads saved drives. Safe to use while a drive is being recorded.
+#[derive(uniffi::Object)]
+pub struct History(Mutex<Store>);
+
+#[uniffi::export]
+impl History {
+    #[uniffi::constructor]
+    pub fn open(database: String) -> Result<Arc<Self>, HistoryError> {
+        let store = Store::open_alongside(Path::new(&database))?;
+        Ok(Arc::new(Self(Mutex::new(store))))
+    }
+
+    /// Newest first.
+    pub fn trips(&self) -> Result<Vec<Trip>, HistoryError> {
+        let trips = self.store().trips()?.into_iter().rev();
+        Ok(trips
+            .map(|t| Trip {
+                id: t.id,
+                start_ts: t.start_ts,
+                end_ts: t.end_ts,
+                distance_km: t.distance_km,
+                fuel_used_l: t.fuel_used_l,
+            })
+            .collect())
+    }
+
+    pub fn samples(&self, trip: i64, signal: String) -> Result<Vec<Point>, HistoryError> {
+        let points = self.store().samples(trip, &signal)?.into_iter();
+        Ok(points.map(|(ts, value)| Point { ts, value }).collect())
+    }
+
+    /// The last health check, or nothing if no car was ever connected.
+    pub fn health(&self) -> Result<Option<Health>, HistoryError> {
+        let store = self.store();
+        let Some((checked_ts, mil_on, incomplete)) = store.last_monitor_status()? else {
+            return Ok(None);
+        };
+        let codes = store.open_codes()?.into_iter();
+        Ok(Some(Health {
+            checked_ts,
+            mil_on,
+            incomplete,
+            codes: codes
+                .map(|(code, kind, first_seen_ts)| Code {
+                    code,
+                    kind,
+                    first_seen_ts,
+                })
+                .collect(),
+        }))
+    }
+}
+
+impl History {
+    fn store(&self) -> std::sync::MutexGuard<'_, Store> {
+        self.0.lock().expect("no thread panics here")
+    }
+}
