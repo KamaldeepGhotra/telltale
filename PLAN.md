@@ -172,6 +172,8 @@ Explicitly forbidden (must be rejected, with a unit test for each):
 | 5E | Engine fuel rate | (256A + B) / 20 | L/h (not listed on this car) |
 | 68 | Intake air temp, multiple sensors | A = which sensors are present; B1S1 = B − 40, B1S2 = C − 40 | °C |
 | 9D | Engine fuel rate | (256A + B) / 50 | g/s |
+| 44 | Commanded air-fuel ratio (1 = ideal) | (256A + B) / 32768 | – |
+| 9E | Exhaust flow | (256A + B) / 5 (not yet checked on this car) | kg/h |
 
 Only poll PIDs the car reports as supported. Unsupported PIDs must degrade gracefully (feature hidden, not an error).
 
@@ -215,7 +217,7 @@ Purpose: develop and test everything without the car, and make tests repeatable.
 
 ### 7.2 Rule-based sampling (configurable)
 Rules live in a config file (TOML or JSON) so they can change without code changes. Each rule: signals, rate, and a condition. Initial rules:
-- While running: RPM and speed at **2 Hz**; load, throttle, manifold pressure, fuel rate at **1 Hz**; coolant, intake temperature, fuel trims, PID 42 every **5 s**; fuel level, ambient, baro and pending codes every **60 s**. That is about 9 requests per second; the adapter manages about 12.
+- While running: RPM and speed at **2 Hz**; load, throttle, manifold pressure, fuel rate at **1 Hz**; exhaust flow every **2 s**; coolant, intake temperature, fuel trims, PID 42, air-fuel ratio every **5 s**; fuel level, ambient, baro and pending codes every **60 s**. That is about 10 requests per second; the adapter manages about 12.
 - **Start window:** `ATRV` as fast as possible (target 10–20 Hz) from ignition-on through the first 5 s after the engine starts, to capture the voltage dip.
 - **Snapshot triggers:** if coolant > 110 °C, or a new pending code appears, or long-term trim beyond ±15% → record a one-off snapshot of all supported PIDs.
 

@@ -49,7 +49,10 @@ impl RecordedCar {
 impl Transport for RecordedCar {
     fn request(&mut self, line: &str) -> Result<String, TransportError> {
         self.clock.sleep(0.08);
-        let replies = &self.replies[line];
+        // The logger may ask for signals that were not recorded on that day.
+        let Some(replies) = self.replies.get(line) else {
+            return Ok("NO DATA\r\r".to_string());
+        };
         let next = replies.partition_point(|(time, _)| *time <= self.clock.now());
         Ok(replies[next.saturating_sub(1)].1.clone())
     }

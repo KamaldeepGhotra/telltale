@@ -58,10 +58,12 @@ pub fn pid(pid: u8, data: &[u8]) -> Option<Vec<Reading>> {
         0x31 => ("distance since codes cleared", word?, "km"),
         0x33 => ("barometric pressure", a, "kPa"),
         0x42 => ("control module voltage", word? / 1000.0, "V"),
+        0x44 => ("air-fuel ratio, 1 is ideal", word? / 32768.0, ""),
         0x46 => ("ambient air temp", celsius, "°C"),
         0x5C => ("oil temp", celsius, "°C"),
         0x5E => ("fuel rate", word? / 20.0, "L/h"),
         0x9D => ("fuel rate", word? / 50.0, "g/s"),
+        0x9E => ("exhaust flow", word? / 5.0, "kg/h"),
         _ => return None,
     };
     Some(vec![Reading {

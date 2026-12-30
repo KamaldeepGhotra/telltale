@@ -6,10 +6,11 @@
 use crate::vehicle::{Engine, Vehicle};
 
 const VERSION: &str = "ELM327 v2.3";
-/// PIDs the real car returned a value for, limited to those in PLAN.md, plus monitor status.
-const SUPPORTED: [u8; 18] = [
-    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x46,
-    0x68, 0x9D,
+/// PIDs the real car returned a value for, limited to those in PLAN.md, plus monitor status and the
+/// two that let the fuel rate be checked (44 and 9E).
+const SUPPORTED: [u8; 20] = [
+    0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x44,
+    0x46, 0x68, 0x9D, 0x9E,
 ];
 /// Self-test results: misfire counts of cylinders 1 to 4. Not confirmed on the real car yet.
 const SELF_TESTS: [u8; 4] = [0xA2, 0xA3, 0xA4, 0xA5];
@@ -214,6 +215,10 @@ impl Elm327 {
                 0,
                 0,
             ],
+            // The engine burns exactly the right mixture.
+            0x44 => word(32768.0),
+            // Exhaust is the fuel plus 14.7 times as much air, in kg/h.
+            0x9E => word(car.fuel_rate_gs * 15.7 * 3.6 * 5.0),
             0x9D => word(car.fuel_rate_gs * 50.0).repeat(2),
             _ => unreachable!("PID {pid:02X} is in SUPPORTED but has no value"),
         })

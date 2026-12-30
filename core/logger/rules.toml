@@ -1,5 +1,5 @@
 # What to ask while the engine runs, and how often. The real adapter manages about 12 requests per
-# second. These rules need about 9, which leaves room for slow replies.
+# second. These rules need about 10, which leaves room for slow replies.
 # Signals the car does not support are skipped.
 
 pending_codes_every_s = 60
@@ -12,9 +12,14 @@ pids = ["0C", "0D"] # engine speed, vehicle speed
 every_s = 1
 pids = ["04", "0B", "11", "9D"] # load, manifold pressure, throttle, fuel rate
 
+# Exhaust flow gives a second opinion on the fuel rate, which looks too high (see DECISIONS.md).
+[[poll]]
+every_s = 2
+pids = ["9E"]
+
 [[poll]]
 every_s = 5
-pids = ["05", "06", "07", "42", "68"] # coolant, fuel trims, car's own voltage, intake air
+pids = ["05", "06", "07", "42", "44", "68"] # coolant, trims, car's own voltage, mixture, intake air
 
 [[poll]]
 every_s = 60

@@ -34,6 +34,8 @@ fn decodes_each_pid_in_the_plan() {
     check(0x5C, &[130], 90.0, "°C");
     check(0x5E, &[0, 50], 2.5, "L/h");
     check(0x9D, &[0, 25, 0, 25], 0.5, "g/s"); // seen on the car
+    check(0x44, &[0x80, 0x00], 1.0, "");
+    check(0x9E, &[0, 0x8D], 28.2, "kg/h");
 }
 
 #[test]

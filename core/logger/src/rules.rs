@@ -101,9 +101,9 @@ impl Schedule {
         if first.due > now {
             return Err(first.due);
         }
-        // Counting from the due time keeps the average rate exact. After a long delay, missed
-        // turns are dropped so that they do not all come at once.
-        first.due = (first.due + first.every_s).max(now);
+        // Counting from the due time keeps the average rate exact. One missed turn is made up for.
+        // After a longer delay the rest are dropped, so that they do not all come at once.
+        first.due = (first.due + first.every_s).max(now - first.every_s);
         Ok(first.task)
     }
 }

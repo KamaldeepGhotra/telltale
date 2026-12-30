@@ -16,7 +16,7 @@
 | 2026-12-29 | Keep the VIN out of docs and fixtures | It identifies a real car, and the repo may become public |
 | 2026-12-29 | Detect a running engine by RPM above 400, not by voltage | On the recorded drive the adapter read below 13 V in 502 of 619 rounds with the engine running, and PID `42` in 188 |
 | 2026-12-29 | Three RPM polls without an answer mean switched off; RPM 0 with answers only pauses the trip | A stop at lights must not split a trip, and one lost reply must not end it |
-| 2026-12-29 | Ask for about 9 values per second | One request takes 75-90 ms on the real adapter, so about 12 per second is the limit |
+| 2026-12-29 | Ask for about 10 values per second | One request takes 75-90 ms on the real adapter, so about 12 per second is the limit |
 | 2026-12-29 | Calculate a trip's end, distance and fuel from its saved samples | A trip cut off by a crash can then be finished in the same way later |
 | 2026-12-29 | Leave a gap of more than 10 s out of distance and fuel | Nothing is known about what happened in between |
 | 2026-12-29 | Use `rusqlite` with SQLite built in | The same SQLite version everywhere, and nothing leaves the device |
@@ -33,7 +33,9 @@
 result looks about twice too high. For the recorded drive it gives 4.0 L (24 L/100 km). The fuel gauge fell
 by about 4 %, or 2 L of a 50 L tank, and an estimate from manifold pressure and RPM gives 1.4 L. It is also
 about 2.5 times the estimate at warm idle, so driving style does not explain it. Raw values are stored, so
-totals can be corrected later. To settle it: fill the tank, log the driving, fill again and compare.
+totals can be corrected later. The logger now also records exhaust flow (PID `9E`) and air-fuel ratio
+(`44`). Exhaust is fuel plus air, so fuel = exhaust / (1 + 14.7 x ratio), which is a second opinion from the
+next drive on. To settle it: fill the tank, log the driving, fill again and compare.
 Until then, fuel totals are unverified.
 
 **Also open:** fuel price source.
