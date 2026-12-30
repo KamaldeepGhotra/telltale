@@ -11,13 +11,14 @@ mod record;
 
 use logger::rules::Rules;
 use logger::store::Store;
-use logger::{LogError, SystemClock, log_session};
+use logger::{Event, LogError, SystemClock, log_session};
 use protocol::decode::{self, SelfTestResult};
 use protocol::session::{CodeKind, Error, Session};
 use record::Recorder;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -109,7 +110,12 @@ fn log(transport: Box<dyn Transport>, path: &Path) -> Result<(), LogError> {
         &mut store,
         &Rules::default(),
         &SystemClock::default(),
-        |state| println!("{state:?}"),
+        &AtomicBool::new(false),
+        |event| {
+            if let Event::State(state) = event {
+                println!("{state:?}");
+            }
+        },
     )?;
     let trips = store.trips()?;
     match trips.iter().find(|t| Some(t.id) == trip) {

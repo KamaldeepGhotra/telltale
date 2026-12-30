@@ -8,6 +8,7 @@ use protocol::decode::{self, Reading};
 use protocol::session::{CodeKind, Error, Session};
 use rules::{Rules, Schedule, Task};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use store::{NewTrip, Sample, Start, Store};
 use transport::Transport;
@@ -20,6 +21,8 @@ const AMBIENT: u8 = 0x46;
 /// A crash loses at most this much.
 const SAVE_EVERY_S: f64 = 5.0;
 const PAUSED_POLL_S: f64 = 5.0;
+/// Longest wait before noticing a request to stop.
+const STOP_CHECK_S: f64 = 0.5;
 /// Voltage readings between two engine speed readings while waiting for the start.
 const VOLTAGE_BURST: usize = 5;
 /// With fewer readings than this before the start, the resting voltage is not known.
@@ -59,6 +62,13 @@ impl Clock for SystemClock {
     }
 }
 
+/// What happens during a drive, for showing it live.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    State(State),
+    Reading(Reading),
+}
+
 #[derive(Debug)]
 pub enum LogError {
     Car(Error),
@@ -77,7 +87,7 @@ impl From<rusqlite::Error> for LogError {
     }
 }
 
-/// Logs until the car is switched off, then disconnects by dropping the session.
+/// Logs until the car is switched off or `stop` becomes true, then disconnects by dropping the session.
 /// Returns the trip's id, or `None` if the engine never ran. If the connection breaks, the trip is
 /// still finished with what was received.
 pub fn log_session<T: Transport, C: Clock>(
@@ -85,7 +95,8 @@ pub fn log_session<T: Transport, C: Clock>(
     store: &mut Store,
     rules: &Rules,
     clock: &C,
-    on_change: impl FnMut(State),
+    stop: &AtomicBool,
+    on_event: impl FnMut(Event),
 ) -> Result<Option<i64>, LogError> {
     let info = car.initialize()?;
     let vin = car.vin()?;
@@ -102,7 +113,8 @@ pub fn log_session<T: Transport, C: Clock>(
         store,
         rules,
         clock,
-        on_change,
+        stop,
+        on_event,
         vehicle,
         supported,
         state: TripState::new(clock.now()),
@@ -126,7 +138,8 @@ struct Drive<'a, T: Transport, C, F> {
     store: &'a mut Store,
     rules: &'a Rules,
     clock: &'a C,
-    on_change: F,
+    stop: &'a AtomicBool,
+    on_event: F,
     vehicle: i64,
     supported: BTreeSet<u8>,
     state: TripState,
@@ -152,13 +165,14 @@ fn answered<V>(answer: Result<V, Error>) -> Result<Option<V>, LogError> {
     }
 }
 
-impl<T: Transport, C: Clock, F: FnMut(State)> Drive<'_, T, C, F> {
+impl<T: Transport, C: Clock, F: FnMut(Event)> Drive<'_, T, C, F> {
     fn run(&mut self) -> Result<(), LogError> {
         self.check_health()?;
         self.coolant_c = self.first_value(COOLANT)?;
         self.ambient_c = self.first_value(AMBIENT)?;
         let mut schedule = Schedule::new(self.rules, &self.supported, self.clock.now());
-        loop {
+        (self.on_event)(Event::State(State::Waiting));
+        while !self.stop.load(Ordering::Relaxed) {
             match self.state.state() {
                 State::Waiting | State::Starting => {
                     // Engine speed first: if the engine already runs, no voltage is a resting one.
@@ -172,10 +186,10 @@ impl<T: Transport, C: Clock, F: FnMut(State)> Drive<'_, T, C, F> {
                 State::Running => match schedule.next_due(self.clock.now()) {
                     Ok(Task::Pid(pid)) => self.poll(pid)?,
                     Ok(Task::PendingCodes) => self.check_pending_codes()?,
-                    Err(at) => self.clock.sleep(at - self.clock.now()),
+                    Err(at) => self.wait_until(at),
                 },
                 State::Paused => {
-                    self.clock.sleep(PAUSED_POLL_S);
+                    self.wait_until(self.clock.now() + PAUSED_POLL_S);
                     self.poll(ENGINE_SPEED)?;
                 }
                 State::Closed => return Ok(()),
@@ -183,6 +197,18 @@ impl<T: Transport, C: Clock, F: FnMut(State)> Drive<'_, T, C, F> {
             if self.clock.now() - self.saved_at >= SAVE_EVERY_S {
                 self.save()?;
             }
+        }
+        Ok(())
+    }
+
+    /// Sleeps in short pieces, so that a request to stop is noticed quickly.
+    fn wait_until(&self, time: f64) {
+        while !self.stop.load(Ordering::Relaxed) {
+            let left = time - self.clock.now();
+            if left <= 0.0 {
+                break;
+            }
+            self.clock.sleep(left.min(STOP_CHECK_S));
         }
     }
 
@@ -260,7 +286,7 @@ impl<T: Transport, C: Clock, F: FnMut(State)> Drive<'_, T, C, F> {
             if after != State::Starting {
                 self.save_start()?;
             }
-            (self.on_change)(after);
+            (self.on_event)(Event::State(after));
         }
         Ok(())
     }
@@ -317,6 +343,9 @@ impl<T: Transport, C: Clock, F: FnMut(State)> Drive<'_, T, C, F> {
     }
 
     fn keep(&mut self, readings: &[Reading]) {
+        for r in readings {
+            (self.on_event)(Event::Reading(r.clone()));
+        }
         if self.trip.is_none() {
             return;
         }

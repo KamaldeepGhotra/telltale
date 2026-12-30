@@ -50,10 +50,7 @@ pub struct Start {
 impl Store {
     /// Opens or creates the file. A trip left open by a crash is finished from its saved samples.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut store = Self {
-            db: Connection::open(path)?,
-        };
-        store.db.execute_batch(include_str!("schema.sql"))?;
+        let mut store = Self::open_alongside(path)?;
         let unfinished: Vec<i64> = store
             .db
             .prepare("SELECT id FROM trips WHERE end_ts IS NULL")?
@@ -63,6 +60,13 @@ impl Store {
             store.finish_trip(trip)?;
         }
         Ok(store)
+    }
+
+    /// Opens or creates the file but leaves open trips alone, because one may be recording now.
+    pub fn open_alongside(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        Ok(Self { db })
     }
 
     /// Finds a known car, with the PIDs it supports.
@@ -135,19 +139,40 @@ impl Store {
 
     /// Adds up a rate over time: the average of each two neighbours times the time between them.
     fn total(&self, trip: i64, signal: &str) -> Result<Option<f64>> {
-        let points: Vec<(f64, f64)> = self
-            .db
-            .prepare(
-                "SELECT ts, value FROM samples WHERE trip_id = ?1 AND signal = ?2 ORDER BY ts",
-            )?
-            .query_map(params![trip, signal], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<_>>()?;
+        let points = self.samples(trip, signal)?;
         let pairs = points
             .windows(2)
             .map(|p| (p[1].0 - p[0].0, p[0].1 + p[1].1));
         let close = pairs.filter(|(seconds, _)| *seconds <= LONGEST_GAP_S);
         let sum = close.map(|(seconds, sum)| seconds * sum / 2.0).sum();
         Ok((!points.is_empty()).then_some(sum))
+    }
+
+    /// Time and value of every reading of one signal, in order.
+    pub fn samples(&self, trip: i64, signal: &str) -> Result<Vec<(f64, f64)>> {
+        self.db
+            .prepare(
+                "SELECT ts, value FROM samples WHERE trip_id = ?1 AND signal = ?2 ORDER BY ts",
+            )?
+            .query_map(params![trip, signal], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    }
+
+    /// Code, kind and time first seen of every code that has not disappeared.
+    pub fn open_codes(&self) -> Result<Vec<(String, String, f64)>> {
+        self.db
+            .prepare(
+                "SELECT code, kind, ts FROM dtc_events WHERE cleared_ts IS NULL ORDER BY ts DESC",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    }
+
+    /// Time, check-engine light and unfinished self-tests from the latest check.
+    pub fn last_monitor_status(&self) -> Result<Option<(f64, bool, String)>> {
+        let sql = "SELECT ts, mil_on, incomplete FROM monitor_status ORDER BY ts DESC LIMIT 1";
+        let row = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+        self.db.query_row(sql, [], row).optional()
     }
 
     pub fn trips(&self) -> Result<Vec<Trip>> {

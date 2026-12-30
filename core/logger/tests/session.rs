@@ -8,6 +8,7 @@ use rusqlite::Connection;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use transport::{Transport, TransportError};
 
 const DAY_ONE: f64 = 1_800_000_000.0;
@@ -115,6 +116,7 @@ fn log(name: &str, script: Script) -> Logged {
         &mut store,
         &Rules::default(),
         &clock,
+        &AtomicBool::new(false),
         |_| {},
     );
     drop(store);
@@ -262,6 +264,7 @@ fn the_second_drive_reuses_the_stored_car() {
             &mut store,
             &Rules::default(),
             &clock,
+            &AtomicBool::new(false),
             |_| {},
         )
         .unwrap();

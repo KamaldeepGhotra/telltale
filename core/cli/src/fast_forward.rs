@@ -14,6 +14,7 @@ use std::cell::Cell;
 use std::error::Error;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use transport::{Transport, TransportError};
 
 /// Midnight UTC on 1 January 2027.
@@ -93,6 +94,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 &mut store,
                 &Rules::default(),
                 &clock,
+                &AtomicBool::new(false),
                 |_| {},
             )
             .map_err(|e| format!("{e:?}"))?;

@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use transport::{Transport, TransportError};
 
 const RECORDING: &str = include_str!("../../../fixtures/2026-12-29-cold-start-drive.txt");
@@ -85,6 +86,7 @@ fn the_real_drive_becomes_one_correct_trip() {
         &mut store,
         &Rules::default(),
         &clock,
+        &AtomicBool::new(false),
         |_| {},
     );
     assert!(trip.unwrap().is_some());
