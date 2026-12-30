@@ -40,7 +40,7 @@ Readiness (`0101`): warning light off, no codes, every supported monitor complet
 | 42 | Control module voltage | 14.84 V, engine running |
 | 46 | Ambient air temp | 4 °C |
 | 68 | Intake air temp, B1S1 / B1S2 | 12 °C / 6 °C |
-| 9D | Engine / vehicle fuel rate | 0.5 / 0.5 g/s at idle (the app's own estimate was 2.47 L/h) |
+| 9D | Engine / vehicle fuel rate | 0.5 / 0.5 g/s at idle (the app's own estimate was 2.47 L/h). Probably too high, see `DECISIONS.md` |
 | A4 | Actual gear | 0 while parked |
 | A6 | Odometer | works; value not recorded here |
 | not identified | Boost pressure sensor A | 99.78 kPa at idle |

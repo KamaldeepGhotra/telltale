@@ -1,18 +1,22 @@
 //! Connects to an adapter, identifies the car and prints live values.
 //!
-//! Usage: obd-live [address | ble] [number of samples] [--record new-file]
+//! Usage: obd-live [address | ble] [number of samples] [--record new-file] [--log file.sqlite]
 //!
 //! Press Enter while it runs to read trouble codes and misfire counts again.
+//! With `--log` it saves the drive to a database instead of printing values.
 //! An address reaches the simulator. `ble` reaches the real adapter over Bluetooth.
 
 mod ble;
 mod record;
 
+use logger::rules::Rules;
+use logger::store::Store;
+use logger::{LogError, SystemClock, log_session};
 use protocol::decode::{self, SelfTestResult};
 use protocol::session::{CodeKind, Error, Session};
 use record::Recorder;
 use std::fmt::Debug;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::thread;
@@ -21,14 +25,22 @@ use transport::{TcpTransport, Transport, TransportError};
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut recording = None;
-    if let Some(i) = args.iter().position(|a| a == "--record") {
-        if i + 1 == args.len() {
-            eprintln!("--record needs a file name.");
+    let options = take_file(&mut args, "--record")
+        .and_then(|record| Ok((record, take_file(&mut args, "--log")?)));
+    let (recording, database) = match options {
+        Ok(files) => files,
+        Err(message) => {
+            eprintln!("{message}");
             return ExitCode::FAILURE;
         }
-        recording = Some(PathBuf::from(args.remove(i + 1)));
-        args.remove(i);
+    };
+    // Git ignores this ending. The database holds the real VIN, so it must never be published.
+    if database
+        .as_ref()
+        .is_some_and(|d| d.extension().is_none_or(|e| e != "sqlite"))
+    {
+        eprintln!("The --log file name must end in .sqlite");
+        return ExitCode::FAILURE;
     }
     let mut args = args.into_iter();
     let address = args.next().unwrap_or("127.0.0.1:35000".to_string());
@@ -40,15 +52,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = if address == "ble" {
-        ble::BleTransport::connect()
-            .map_err(Error::Transport)
-            .and_then(|t| start(t, samples, recording))
+    let connected: Result<Box<dyn Transport>, TransportError> = if address == "ble" {
+        ble::BleTransport::connect().map(|t| Box::new(t) as _)
     } else {
-        TcpTransport::connect(&address, Duration::from_secs(10))
-            .map_err(Error::Transport)
-            .and_then(|t| start(t, samples, recording))
+        TcpTransport::connect(&address, Duration::from_secs(10)).map(|t| Box::new(t) as _)
     };
+    let result = connected
+        .map_err(|e| LogError::Car(Error::Transport(e)))
+        .and_then(|t| start(t, samples, recording, database));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -58,20 +69,60 @@ fn main() -> ExitCode {
     }
 }
 
+/// Removes an option and its file name from the arguments.
+fn take_file(args: &mut Vec<String>, option: &str) -> Result<Option<PathBuf>, String> {
+    let Some(i) = args.iter().position(|a| a == option) else {
+        return Ok(None);
+    };
+    if i + 1 == args.len() {
+        return Err(format!("{option} needs a file name."));
+    }
+    let file = args.remove(i + 1);
+    args.remove(i);
+    Ok(Some(file.into()))
+}
+
 fn start(
-    transport: impl Transport,
+    mut transport: Box<dyn Transport>,
     samples: usize,
     recording: Option<PathBuf>,
-) -> Result<(), Error> {
-    match recording {
-        None => run(transport, samples),
-        Some(path) => {
-            let recorder = Recorder::create(transport, &path)
-                .map_err(|e| Error::Transport(TransportError::Io(e)))?;
-            println!("Recording to {}", path.display());
-            run(recorder, samples)
-        }
+    database: Option<PathBuf>,
+) -> Result<(), LogError> {
+    if let Some(path) = recording {
+        let recorder = Recorder::create(transport, &path)
+            .map_err(|e| Error::Transport(TransportError::Io(e)))?;
+        println!("Recording to {}", path.display());
+        transport = Box::new(recorder);
     }
+    match database {
+        Some(path) => log(transport, &path),
+        None => Ok(run(transport, samples)?),
+    }
+}
+
+/// Saves one drive to the database. Ends by itself after switch-off.
+fn log(transport: Box<dyn Transport>, path: &Path) -> Result<(), LogError> {
+    let mut store = Store::open(path)?;
+    println!("Logging to {}", path.display());
+    let trip = log_session(
+        Session::new(transport),
+        &mut store,
+        &Rules::default(),
+        &SystemClock::default(),
+        |state| println!("{state:?}"),
+    )?;
+    let trips = store.trips()?;
+    match trips.iter().find(|t| Some(t.id) == trip) {
+        None => println!("The engine never ran, so there is no trip."),
+        Some(t) => println!(
+            "Trip {}: {:.1} min, {:.1} km, {:.2} L",
+            t.id,
+            (t.end_ts.unwrap_or(t.start_ts) - t.start_ts) / 60.0,
+            t.distance_km.unwrap_or(0.0),
+            t.fuel_used_l.unwrap_or(0.0)
+        ),
+    }
+    Ok(())
 }
 
 fn run(transport: impl Transport, samples: usize) -> Result<(), Error> {

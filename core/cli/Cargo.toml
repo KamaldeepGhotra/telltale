@@ -7,7 +7,13 @@ edition = "2024"
 name = "obd-live"
 path = "src/main.rs"
 
+[[bin]]
+name = "fast-forward"
+path = "src/fast_forward.rs"
+
 [dependencies]
+logger = { path = "../logger" }
+sim = { path = "../../sim" }
 protocol = { path = "../protocol" }
 transport = { path = "../transport" }
 btleplug = "0.13"
@@ -15,4 +21,4 @@ futures = { version = "0.3", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]
-sim = { path = "../../sim" }
+rusqlite = "0.44"

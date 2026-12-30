@@ -17,6 +17,12 @@ pub trait Transport {
     fn request(&mut self, line: &str) -> Result<String, TransportError>;
 }
 
+impl Transport for Box<dyn Transport> {
+    fn request(&mut self, line: &str) -> Result<String, TransportError> {
+        (**self).request(line)
+    }
+}
+
 /// Connects to the simulator, or to a Wi-Fi ELM327 adapter.
 pub struct TcpTransport {
     /// `None` after any failure. A late reply could otherwise be mistaken for the answer to the

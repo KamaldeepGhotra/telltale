@@ -1,0 +1,106 @@
+use logger::store::{NewTrip, Sample, Store};
+use protocol::session::CodeKind;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+fn new_file(name: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn sample(ts: f64, signal: &'static str, value: f64) -> Sample {
+    Sample { ts, signal, value }
+}
+
+const TRIP: NewTrip = NewTrip {
+    start_ts: 1000.0,
+    start_coolant_c: Some(15.0),
+    ambient_c: Some(4.0),
+};
+
+#[test]
+fn a_trip_survives_closing_and_reopening_the_database() {
+    let path = new_file("reopen.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let pids = BTreeSet::from([0x0C, 0x9D]);
+    let car = store.add_vehicle("VIN1", "6", &pids, 1000.0).unwrap();
+    let trip = store.begin_trip(car, &TRIP).unwrap();
+    // 60 km/h for 60 s is 1 km. 7.45 g/s for 60 s is 447 g, or 0.6 litres.
+    let samples: Vec<Sample> = (0..=60)
+        .flat_map(|s| {
+            let ts = 1000.0 + f64::from(s);
+            [
+                sample(ts, "engine speed", 2000.0),
+                sample(ts, "vehicle speed", 60.0),
+                sample(ts, "fuel rate", 7.45),
+            ]
+        })
+        .collect();
+    store.add_samples(trip, &samples).unwrap();
+    store.finish_trip(trip).unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.vehicle("VIN1").unwrap(), Some((car, pids)));
+    assert_eq!(store.vehicle("VIN2").unwrap(), None);
+    let trips = store.trips().unwrap();
+    assert_eq!(trips.len(), 1);
+    assert_eq!(trips[0].start_ts, 1000.0);
+    assert_eq!(trips[0].end_ts, Some(1060.0));
+    assert!((trips[0].distance_km.unwrap() - 1.0).abs() < 1e-9);
+    assert!((trips[0].fuel_used_l.unwrap() - 0.6).abs() < 1e-9);
+}
+
+#[test]
+fn a_trip_cut_off_by_a_crash_is_finished_on_the_next_open() {
+    let path = new_file("crash.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let trip = store.begin_trip(car, &TRIP).unwrap();
+    let samples = [
+        sample(1001.0, "engine speed", 800.0),
+        sample(1002.0, "engine speed", 0.0),
+    ];
+    store.add_samples(trip, &samples).unwrap();
+    drop(store);
+    let trips = Store::open(&path).unwrap().trips().unwrap();
+    assert_eq!(trips[0].end_ts, Some(1001.0), "last moment the engine ran");
+}
+
+#[test]
+fn nothing_is_assumed_about_long_gaps() {
+    let mut store = Store::open(&new_file("gaps.sqlite")).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let trip = store.begin_trip(car, &TRIP).unwrap();
+    let speeds = [1000.0, 1010.0, 1100.0, 1110.0].map(|ts| sample(ts, "vehicle speed", 36.0));
+    store.add_samples(trip, &speeds).unwrap();
+    store.finish_trip(trip).unwrap();
+    let trip = &store.trips().unwrap()[0];
+    assert!((trip.distance_km.unwrap() - 0.2).abs() < 1e-9, "{trip:?}");
+    assert_eq!(trip.fuel_used_l, None, "never measured is not zero");
+}
+
+#[test]
+fn codes_are_stored_once_and_marked_when_they_disappear() {
+    let mut store = Store::open(&new_file("codes.sqlite")).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let codes = |list: &[&str]| list.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+    let mut update =
+        |ts, kind, list: &[&str]| store.update_codes(car, ts, kind, &codes(list)).unwrap();
+    assert_eq!(update(1.0, CodeKind::Pending, &["P0301"]), ["P0301"]);
+    assert!(update(2.0, CodeKind::Pending, &["P0301"]).is_empty());
+    assert_eq!(update(3.0, CodeKind::Stored, &["P0301"]), ["P0301"]);
+    assert!(update(4.0, CodeKind::Pending, &[]).is_empty());
+    assert_eq!(
+        update(5.0, CodeKind::Pending, &["P0301"]),
+        ["P0301"],
+        "it came back"
+    );
+}

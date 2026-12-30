@@ -208,29 +208,23 @@ Purpose: develop and test everything without the car, and make tests repeatable.
 ### 7.1 Session lifecycle
 1. Connect → initialize ELM327 → read VIN (Mode 09 02) → load or create this car's profile.
 2. First connection for a car: read supported-PID bitmaps and store them.
-3. Detect **engine running**: RPM > 0 and/or voltage ≥ 13.2 V.
+3. Detect **engine running**: RPM above 400. Voltage is not used: on this car it is often below 13 V while driving.
 4. Log according to rules (below) while running.
-5. Detect **engine off**: RPM unavailable/zero for several polls **and** voltage < 13.0 V → stop polling immediately, close the trip, disconnect. This is required so the car's modules can go back to sleep (prevents battery drain).
+5. RPM 0 while the car still answers (ignition on, or a stop at lights): ask only for RPM, every 5 s. Close after 5 minutes.
+6. Detect **engine off**: three RPM polls in a row without an answer → stop polling immediately, close the trip, disconnect. This is required so the car's modules can go back to sleep (prevents battery drain).
 
 ### 7.2 Rule-based sampling (configurable)
 Rules live in a config file (TOML or JSON) so they can change without code changes. Each rule: signals, rate, and a condition. Initial rules:
-- While running: RPM, speed, load, throttle at **2 Hz**; coolant, IAT, fuel trims, manifold pressure, fuel rate at **1 Hz**; fuel level, ambient, baro every **60 s**.
-- **Start window:** `ATRV` as fast as possible (target 10–20 Hz) from ignition-on through the first 5 s after crank, to capture the voltage dip.
+- While running: RPM and speed at **2 Hz**; load, throttle, manifold pressure, fuel rate at **1 Hz**; coolant, intake temperature, fuel trims, PID 42 every **5 s**; fuel level, ambient, baro and pending codes every **60 s**. That is about 9 requests per second; the adapter manages about 12.
+- **Start window:** `ATRV` as fast as possible (target 10–20 Hz) from ignition-on through the first 5 s after the engine starts, to capture the voltage dip.
 - **Snapshot triggers:** if coolant > 110 °C, or a new pending code appears, or long-term trim beyond ±15% → record a one-off snapshot of all supported PIDs.
 
 Note: whether we catch the crank dip depends on the app being connected at ignition-on, before the engine starts. Store a flag per start saying whether the dip was captured; models must only use starts where it was.
 
 ### 7.3 Storage (SQLite)
-Suggested tables (adjust if better ideas come up, and record why in DECISIONS.md):
-- `vehicles(id, vin, label, protocol, supported_pids_json, created_at)`
-- `trips(id, vehicle_id, start_ts, end_ts, distance_km, fuel_used_l_est, start_coolant_c, ambient_c, trip_type)`
-- `samples(trip_id, ts, signal, value)` — long format; add indexes on `(trip_id, signal, ts)`.
-- `starts(id, vehicle_id, ts, resting_v, min_crank_v, dip_captured, ambient_c, start_coolant_c)`
-- `dtc_events(id, vehicle_id, ts, code, kind{stored,pending,permanent}, cleared_ts)`
-- `monitor_status(id, vehicle_id, ts, mil_on, dtc_count, readiness_json)`
+The tables are defined in `core/logger/src/schema.sql`: `vehicles`, `trips`, `samples`, `starts`, `snapshots`, `dtc_events`, `monitor_status`. Phase 5 adds:
 - `trip_features(trip_id, feature, value)`
 - `insights(id, vehicle_id, created_ts, kind, severity, confidence, title, body, evidence_json, dismissed)`
-- `raw_log(session_id, ts, direction, line)` — optional raw ELM traffic for debugging and building fixtures.
 
 Location data (GPS) comes from the phone, is stored only on the phone, and is used for trip maps only.
 

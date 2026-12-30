@@ -1,2 +1,4 @@
 target/
 .DS_Store
+# Logged drives hold the real VIN.
+*.sqlite*

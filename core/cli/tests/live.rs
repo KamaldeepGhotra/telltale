@@ -188,3 +188,24 @@ fn reads_codes_again_when_enter_is_pressed() {
         assert_eq!(text.matches(label).count(), 2, "{label} in:\n{text}");
     }
 }
+
+#[test]
+fn logs_a_drive_to_a_database() {
+    let path = new_file("drive.sqlite");
+    let text = obd_live(&[&start_simulator(100.0), "--log", path.to_str().unwrap()]);
+    for expected in ["Starting", "Running", "Closed", "Trip 1:"] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+}
+
+#[test]
+fn refuses_a_database_name_that_git_would_not_ignore() {
+    let path = new_file("drive.db");
+    let output = Command::new(env!("CARGO_BIN_EXE_obd-live"))
+        .args(["127.0.0.1:1", "--log", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains(".sqlite"));
+    assert!(!path.exists());
+}
