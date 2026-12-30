@@ -4,6 +4,7 @@ import SwiftUI
 struct TripsView: View {
     @State private var trips: [Trip] = []
     @State private var problem: String?
+    @State private var toDelete: Trip?
 
     var body: some View {
         NavigationStack {
@@ -16,6 +17,12 @@ struct TripsView: View {
                         Text(summary(trip)).foregroundStyle(.secondary)
                     }
                 }
+                .swipeActions {
+                    // A trip that is being recorded cannot be deleted.
+                    if trip.endTs != nil {
+                        Button("Delete", systemImage: "trash") { toDelete = trip }.tint(.red)
+                    }
+                }
             }
             .overlay {
                 if let problem {
@@ -25,8 +32,22 @@ struct TripsView: View {
                 }
             }
             .navigationTitle("Trips")
+            .alert("Delete this trip?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }), presenting: toDelete) { trip in
+                Button("Delete", role: .destructive) { delete(trip) }
+            } message: { trip in
+                Text("\(date(trip.startTs)), \(summary(trip)). This cannot be undone.")
+            }
             .onAppear(perform: load)
             .refreshable { load() }
+        }
+    }
+
+    private func delete(_ trip: Trip) {
+        do {
+            _ = try History.open(database: Database.path).deleteTrip(trip: trip.id)
+            load()
+        } catch {
+            problem = error.localizedDescription
         }
     }
 
@@ -92,6 +113,11 @@ struct TripView: View {
         }
         .navigationTitle(date(trip.startTs))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if trip.endTs != nil {
+                ShareLink(item: TripFile(trip: trip), preview: SharePreview("Trip, \(date(trip.startTs))"))
+            }
+        }
         .task {
             do {
                 let history = try History.open(database: Database.path)
@@ -102,6 +128,20 @@ struct TripView: View {
             } catch {
                 problem = error.localizedDescription
             }
+        }
+    }
+}
+
+/// Written only when the user picks where to send it.
+struct TripFile: Transferable {
+    let trip: Trip
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .commaSeparatedText) { file in
+            let csv = try History.open(database: Database.path).exportCsv(trip: file.trip.id)
+            let url = URL.temporaryDirectory.appending(path: "telltale-trip-\(file.trip.id).csv")
+            try csv.write(to: url, atomically: true, encoding: .utf8)
+            return SentTransferredFile(url)
         }
     }
 }
