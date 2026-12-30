@@ -1,3 +1,4 @@
+use protocol::decode;
 use protocol::reply::{ReplyError, parse};
 
 #[test]
@@ -97,5 +98,45 @@ fn rejects_text_that_is_not_data() {
             matches!(parse(text), Err(ReplyError::Malformed(_))),
             "{text:?}"
         );
+    }
+}
+
+#[test]
+fn damaged_replies_never_crash_the_parser() {
+    // Real replies with random changes. The generator is a fixed sequence, so failures repeat.
+    let recording = include_str!("../../../fixtures/2026-12-29-cold-start-drive.txt");
+    let replies: Vec<String> = recording
+        .lines()
+        .take(400)
+        .filter_map(|l| l.split('\t').nth(2))
+        .map(|r| r.replace("\\r", "\r"))
+        .collect();
+    let mut seed = 1u32;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % below
+    };
+    let noise = b"0123456789ABCDEF:\r\n >?.NO DATA7F";
+    for _ in 0..200_000 {
+        let mut bytes = replies[random(replies.len())].clone().into_bytes();
+        for _ in 0..=random(4) {
+            let at = random(bytes.len() + 1);
+            match random(3) {
+                0 if at < bytes.len() => drop(bytes.remove(at)),
+                1 => bytes.truncate(at),
+                _ => bytes.insert(at, noise[random(noise.len())]),
+            }
+        }
+        let text = String::from_utf8(bytes).unwrap();
+        for message in parse(&text).unwrap_or_default() {
+            assert!(!message.is_empty(), "{text:?}");
+            if let [_, number, data @ ..] = &message[..] {
+                let _ = decode::pid(*number, data);
+                let _ = decode::monitor_status(data);
+                let _ = decode::self_test(*number, data);
+            }
+        }
     }
 }
