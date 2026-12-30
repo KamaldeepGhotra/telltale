@@ -1,0 +1,25 @@
+name: iPhone app
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+# Mac machines are scarce, so a newer push replaces an older one that is still waiting.
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -t aarch64-apple-ios -t aarch64-apple-ios-sim
+      - run: brew install xcodegen
+      - run: tools/build-xcframework.sh
+      - name: Test on whichever iPhone simulator this machine has
+        working-directory: ios
+        run: |
+          phone=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone .*\([0-9A-F-]{36}\)' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild test -project Telltale.xcodeproj -scheme Telltale -destination "id=$phone"
