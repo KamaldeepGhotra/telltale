@@ -25,6 +25,7 @@
 | 2026-12-29 | App database is left out of iCloud backups | It holds the VIN and every trip. The price: deleting the app deletes the trips |
 | 2026-12-29 | No route map in the first version | It needs location access and is not needed to log a drive |
 | 2026-12-29 | App name Telltale, metric units | Chosen for the first version |
+| 2026-12-29 | Store each signal's name once and keep samples in reading order | 30 simulated days (60 trips) take 16 MB instead of 51 MB, with the same content |
 
 ## Open
 

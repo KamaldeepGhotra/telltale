@@ -104,3 +104,28 @@ fn codes_are_stored_once_and_marked_when_they_disappear() {
         "it came back"
     );
 }
+
+#[test]
+fn an_hour_of_driving_stays_small() {
+    let path = new_file("size.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let trip = store.begin_trip(car, &TRIP).unwrap();
+    // Saved in small batches, like during a drive.
+    for batch in 0..720 {
+        let ts = 1.8e9 + f64::from(batch) * 5.0;
+        let samples: Vec<Sample> = (0..45)
+            .map(|i| {
+                let signal = ["engine speed", "vehicle speed", "control module voltage"][i % 3];
+                sample(ts + i as f64 * 0.1003, signal, 12.345 + i as f64)
+            })
+            .collect();
+        store.add_samples(trip, &samples).unwrap();
+    }
+    drop(store);
+    let bytes = std::fs::metadata(&path).unwrap().len();
+    let per_sample = bytes / (720 * 45);
+    assert!(per_sample < 40, "{per_sample} bytes per sample");
+}

@@ -108,11 +108,19 @@ impl Store {
     pub fn add_samples(&mut self, trip: i64, samples: &[Sample]) -> Result<()> {
         let all = self.db.transaction()?;
         {
+            let mut name =
+                all.prepare_cached("INSERT OR IGNORE INTO signals (name) VALUES (?1)")?;
+            // Two readings of one signal at the same instant can only be the same reading.
             let mut insert = all.prepare_cached(
-                "INSERT INTO samples (trip_id, ts, signal, value) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT OR REPLACE INTO samples (trip_id, signal_id, ts, value)
+                 VALUES (?1, (SELECT id FROM signals WHERE name = ?2), ?3, ?4)",
             )?;
+            let names: BTreeSet<&str> = samples.iter().map(|s| s.signal).collect();
+            for signal in names {
+                name.execute([signal])?;
+            }
             for s in samples {
-                insert.execute(params![trip, s.ts, s.signal, s.value])?;
+                insert.execute(params![trip, s.signal, s.ts, s.value])?;
             }
         }
         all.commit()
@@ -122,7 +130,7 @@ impl Store {
     /// was last seen running, so waiting for the car to fall silent does not count.
     pub fn finish_trip(&mut self, trip: i64) -> Result<()> {
         let end: Option<f64> = self.db.query_row(
-            "SELECT MAX(ts) FROM samples WHERE trip_id = ?1 AND signal = 'engine speed' AND value > ?2",
+            "SELECT MAX(ts) FROM named_samples WHERE trip_id = ?1 AND signal = 'engine speed' AND value > ?2",
             params![trip, RUNNING_ABOVE_RPM],
             |row| row.get(0),
         )?;
@@ -152,7 +160,7 @@ impl Store {
     pub fn samples(&self, trip: i64, signal: &str) -> Result<Vec<(f64, f64)>> {
         self.db
             .prepare(
-                "SELECT ts, value FROM samples WHERE trip_id = ?1 AND signal = ?2 ORDER BY ts",
+                "SELECT ts, value FROM named_samples WHERE trip_id = ?1 AND signal = ?2 ORDER BY ts",
             )?
             .query_map(params![trip, signal], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()

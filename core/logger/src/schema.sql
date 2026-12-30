@@ -17,13 +17,22 @@ CREATE TABLE IF NOT EXISTS trips (
     start_coolant_c REAL,
     ambient_c REAL
 );
+-- Samples are nearly all of the file, so each signal's name is stored once, and the rows are kept in
+-- the order they are read, without a separate index.
+CREATE TABLE IF NOT EXISTS signals (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS samples (
     trip_id INTEGER NOT NULL REFERENCES trips(id),
+    signal_id INTEGER NOT NULL REFERENCES signals(id),
     ts REAL NOT NULL,
-    signal TEXT NOT NULL,
-    value REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS samples_by_signal ON samples(trip_id, signal, ts);
+    value REAL NOT NULL,
+    PRIMARY KEY (trip_id, signal_id, ts)
+) WITHOUT ROWID;
+-- The same data with names, for looking at the file by hand.
+CREATE VIEW IF NOT EXISTS named_samples AS
+    SELECT trip_id, ts, name AS signal, value FROM samples JOIN signals ON signals.id = signal_id;
 CREATE TABLE IF NOT EXISTS starts (
     id INTEGER PRIMARY KEY,
     trip_id INTEGER NOT NULL REFERENCES trips(id),
