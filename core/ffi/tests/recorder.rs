@@ -15,6 +15,7 @@ fn new_file(name: &str) -> String {
 }
 
 /// Carries bytes between the recorder and a simulated car whose time runs `speed` times faster.
+/// The engine already runs. Otherwise the start window, 5 real seconds, would outlast the drive.
 /// Replies are cut into small uneven pieces, as over Bluetooth.
 fn carry(recorder: &Arc<Recorder>, speed: f64) -> JoinHandle<()> {
     let recorder = Arc::clone(recorder);
@@ -25,7 +26,7 @@ fn carry(recorder: &Arc<Recorder>, speed: f64) -> JoinHandle<()> {
         let mut size = 1;
         while let Some(bytes) = recorder.next_outgoing() {
             elm.vehicle
-                .advance_to(start.elapsed().as_secs_f64() * speed);
+                .advance_to(60.0 + start.elapsed().as_secs_f64() * speed);
             let line = String::from_utf8(bytes).unwrap();
             let mut reply = elm.handle(line.trim_end_matches('\r')).into_bytes();
             while !reply.is_empty() {
