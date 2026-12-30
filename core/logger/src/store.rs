@@ -156,6 +156,39 @@ impl Store {
         Ok((!points.is_empty()).then_some(sum))
     }
 
+    /// Deletes a finished trip with everything recorded on it. Returns false, and deletes nothing, if
+    /// the trip does not exist or is still being recorded. Trouble codes belong to the car and stay.
+    pub fn delete_trip(&mut self, trip: i64) -> Result<bool> {
+        // Overwrite the data. Otherwise it would stay readable in the file until reused.
+        self.db.pragma_update(None, "secure_delete", true)?;
+        let all = self.db.transaction()?;
+        let sql = "SELECT EXISTS (SELECT 1 FROM trips WHERE id = ?1 AND end_ts IS NOT NULL)";
+        if !all.query_row(sql, [trip], |row| row.get(0))? {
+            return Ok(false);
+        }
+        for sql in [
+            "DELETE FROM samples WHERE trip_id = ?1",
+            "DELETE FROM starts WHERE trip_id = ?1",
+            "DELETE FROM snapshots WHERE trip_id = ?1",
+            "DELETE FROM trips WHERE id = ?1",
+        ] {
+            all.execute(sql, [trip])?;
+        }
+        all.commit()?;
+        Ok(true)
+    }
+
+    /// Every reading of a trip in order of time, with seconds since the start of the trip.
+    pub fn all_samples(&self, trip: i64) -> Result<Vec<(f64, String, f64)>> {
+        self.db
+            .prepare(
+                "SELECT ts - start_ts, signal, value FROM named_samples
+                 JOIN trips ON trips.id = trip_id WHERE trip_id = ?1 ORDER BY ts",
+            )?
+            .query_map([trip], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+    }
+
     /// Time and value of every reading of one signal, in order.
     pub fn samples(&self, trip: i64, signal: &str) -> Result<Vec<(f64, f64)>> {
         self.db

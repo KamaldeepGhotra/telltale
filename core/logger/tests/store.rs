@@ -1,4 +1,4 @@
-use logger::store::{NewTrip, Sample, Store};
+use logger::store::{NewTrip, Sample, Start, Store};
 use protocol::session::CodeKind;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -128,4 +128,42 @@ fn an_hour_of_driving_stays_small() {
     let bytes = std::fs::metadata(&path).unwrap().len();
     let per_sample = bytes / (720 * 45);
     assert!(per_sample < 40, "{per_sample} bytes per sample");
+}
+
+#[test]
+fn deleting_a_trip_removes_all_of_it_and_nothing_else() {
+    let path = new_file("delete.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let start = Start {
+        resting_v: None,
+        min_crank_v: None,
+        dip_captured: false,
+    };
+    let trips = [0, 1].map(|_| {
+        let trip = store.begin_trip(car, &TRIP).unwrap();
+        let samples = [sample(1000.0, "engine speed", 800.0)];
+        store.add_samples(trip, &samples).unwrap();
+        store.add_start(trip, &start).unwrap();
+        store.add_snapshot(trip, 1000.0, "test").unwrap();
+        trip
+    });
+    store.finish_trip(trips[0]).unwrap();
+    assert!(store.delete_trip(trips[0]).unwrap());
+    // The second trip is still being recorded.
+    assert!(!store.delete_trip(trips[1]).unwrap());
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for (table, column) in [
+        ("trips", "id"),
+        ("samples", "trip_id"),
+        ("starts", "trip_id"),
+        ("snapshots", "trip_id"),
+    ] {
+        let sql = format!("SELECT group_concat({column}) FROM {table}");
+        let left: String = db.query_row(&sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(left, trips[1].to_string(), "{table}");
+    }
 }

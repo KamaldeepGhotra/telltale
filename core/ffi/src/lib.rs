@@ -247,6 +247,23 @@ impl History {
         Ok(points.map(|(ts, value)| Point { ts, value }).collect())
     }
 
+    /// The whole trip as a table for a spreadsheet. It does not contain the VIN.
+    pub fn export_csv(&self, trip: i64) -> Result<String, HistoryError> {
+        let mut csv = "seconds,signal,value\n".to_string();
+        for (seconds, signal, value) in self.store().all_samples(trip)? {
+            // Rounding removes digits that are finer than any measurement, such as 0.1 + 0.2.
+            let value = (value * 1000.0).round() / 1000.0;
+            let quote = if signal.contains(',') { "\"" } else { "" };
+            csv += &format!("{seconds:.3},{quote}{signal}{quote},{value}\n");
+        }
+        Ok(csv)
+    }
+
+    /// Returns false if the trip is still being recorded.
+    pub fn delete_trip(&self, trip: i64) -> Result<bool, HistoryError> {
+        Ok(self.store().delete_trip(trip)?)
+    }
+
     /// The last health check, or nothing if no car was ever connected.
     pub fn health(&self) -> Result<Option<Health>, HistoryError> {
         let store = self.store();

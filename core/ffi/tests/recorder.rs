@@ -139,3 +139,30 @@ fn a_trip_cut_off_by_the_system_is_finished_when_the_app_starts_again() {
     let trips = History::open(path).unwrap().trips().unwrap();
     assert!(trips[0].end_ts.is_some());
 }
+
+#[test]
+fn a_trip_can_be_exported_and_deleted() {
+    let path = new_file("export.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 400.0);
+    wait_for(&recorder, DriveState::Ended);
+    phone.join().unwrap();
+    let history = History::open(path).unwrap();
+    let trip = history.trips().unwrap()[0].id;
+
+    let csv = history.export_csv(trip).unwrap();
+    let mut lines = csv.lines();
+    assert_eq!(lines.next(), Some("seconds,signal,value"));
+    // Names with a comma are quoted, so every line has three fields.
+    assert!(csv.contains("\"air-fuel ratio, 1 is ideal\",1\n"), "{csv}");
+    let mut last = 0.0;
+    for line in lines {
+        let seconds: f64 = line.split(',').next().unwrap().parse().unwrap();
+        assert!(seconds >= last);
+        last = seconds;
+    }
+    assert!(!csv.contains("SIMULATEDJETTA001"));
+
+    assert!(history.delete_trip(trip).unwrap());
+    assert!(history.trips().unwrap().is_empty());
+}
