@@ -42,6 +42,7 @@ pub struct Faults {
     pub vapour_leak: bool,
     /// The engine's own fault memory: code, a colon and the status byte, such as "P0300:28".
     pub engine_memory: Vec<String>,
+    pub abs_memory: Vec<String>,
     /// How much less fuel pressure and boost arrive than the engine asks for.
     pub fuel_pressure_loss_pct: f64,
     pub boost_loss_pct: f64,

@@ -13,9 +13,38 @@ fn accepts_read_only_obd_requests() {
 #[test]
 fn accepts_listed_adapter_commands() {
     for cmd in [
-        "ATZ", "ATWS", "ATE0", "ATE1", "ATL0", "ATL1", "ATS0", "ATS1", "ATH0", "ATH1", "ATTP0",
-        "ATSH7E0", "ATSH7E1", "ATTP6", "ATAT0", "ATAT2", "ATST32", "ATRV", "ATI", "AT@1", "ATDP",
-        "ATDPN", "ATCAF0", "ATCAF1",
+        "ATZ",
+        "ATWS",
+        "ATE0",
+        "ATE1",
+        "ATL0",
+        "ATL1",
+        "ATS0",
+        "ATS1",
+        "ATH0",
+        "ATH1",
+        "ATTP0",
+        "ATSH7E0",
+        "ATSH7E1",
+        "ATSH713",
+        "ATSH715",
+        "ATCRA77D",
+        "ATCRA77F",
+        "ATFCSH713",
+        "ATFCSH715",
+        "ATFCSD300000",
+        "ATFCSM1",
+        "ATTP6",
+        "ATAT0",
+        "ATAT2",
+        "ATST32",
+        "ATRV",
+        "ATI",
+        "AT@1",
+        "ATDP",
+        "ATDPN",
+        "ATCAF0",
+        "ATCAF1",
     ] {
         assert!(is_allowed(cmd), "{cmd}");
     }
@@ -49,9 +78,10 @@ rejects! {
     rejects_kwp_3b_write_data: "3B01";
     rejects_atpp_programmable_parameters: "ATPP01SV00", "ATPPFFON", "ATPPS";
     rejects_atsp_because_it_saves_to_permanent_memory: "ATSP0", "ATSP6", "ATSPA6", "ATSPC";
-    rejects_other_modules: "ATSH7DF", "ATSH7E2", "ATSH715", "ATSH710", "ATSH", "ATSH7E", "ATSH7E00";
+    rejects_other_modules: "ATSH7DF", "ATSH7E2", "ATSH714", "ATSH710", "ATSH", "ATSH7E", "ATSH7E00";
     rejects_other_fault_requests: "19", "1902", "1902FF", "1901AE", "1902AE00", "14FFFF", "8502";
     rejects_atcra_receive_filter: "ATCRA7E8";
+    rejects_other_flow_control: "ATFCSM0", "ATFCSM2", "ATFCSH710", "ATFCSD", "ATFCSD320000", "ATCRA", "ATCRA77A";
     rejects_atma_monitor_all: "ATMA";
     rejects_at_at2_device_description_write: "AT@3ABCDEFGHIJKL";
     rejects_out_of_range_settings: "ATTPD", "ATTP", "ATAT3", "ATST", "ATST123", "ATTPZ";

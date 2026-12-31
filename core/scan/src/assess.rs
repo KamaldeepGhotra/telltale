@@ -160,6 +160,8 @@ fn memory(e: &Evidence, all: &mut Vec<Finding>) {
         let name = match module {
             Module::Engine => "engine",
             Module::Transmission => "transmission",
+            Module::Abs => "ABS",
+            Module::Airbag => "airbag",
         };
         let Some(faults) = faults else {
             let title = format!("The {name} did not answer");
@@ -183,7 +185,13 @@ fn memory(e: &Evidence, all: &mut Vec<Finding>) {
             } else {
                 (Level::Watch, "not confirmed", "Seen, but not confirmed.")
             };
-            let (causes, check) = code_advice(&fault.code);
+            let (causes, check) = match module {
+                Module::Airbag => (
+                    "",
+                    "Leave airbag parts and their plugs to a workshop. They can go off.",
+                ),
+                _ => code_advice(&fault.code),
+            };
             let title = format!("{} ({name}, {state})", fault.code);
             all.push(Finding {
                 code: Some(fault.code.clone()),

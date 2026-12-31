@@ -44,7 +44,7 @@ It is a work in progress. The app has recorded a real drive. The scan has only r
 
 ## The scan
 
-It reads trouble codes, the fault memory of a VW's engine and transmission, the engine values saved with codes, and the car's own self-test results with their
+It reads trouble codes, the fault memory of a VW's engine, transmission, ABS and airbag, the engine values saved with codes, and the car's own self-test results with their
 limits. Then it measures at idle and at 2500 rpm. Fixed rules turn this into findings, each with its evidence,
 possible causes and what to check first. Whatever could not be tested is listed as not tested.
 

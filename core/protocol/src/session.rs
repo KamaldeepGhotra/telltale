@@ -45,6 +45,35 @@ pub struct FreezeFrame {
 pub enum Module {
     Engine,
     Transmission,
+    Abs,
+    Airbag,
+}
+
+impl Module {
+    pub const ALL: [Self; 4] = [Self::Engine, Self::Transmission, Self::Abs, Self::Airbag];
+
+    /// Makes the adapter talk to this control unit.
+    fn settings(self) -> &'static [&'static str] {
+        match self {
+            Self::Engine => &["ATSH7E0"],
+            Self::Transmission => &["ATSH7E1"],
+            // Flow control mode 1 needs its address and data first.
+            Self::Abs => &[
+                "ATSH713",
+                "ATCRA77D",
+                "ATFCSH713",
+                "ATFCSD300000",
+                "ATFCSM1",
+            ],
+            Self::Airbag => &[
+                "ATSH715",
+                "ATCRA77F",
+                "ATFCSH715",
+                "ATFCSD300000",
+                "ATFCSM1",
+            ],
+        }
+    }
 }
 
 /// `None` means that the control unit gave no answer.
@@ -222,24 +251,23 @@ impl<T: Transport> Session<T> {
 
     /// Reads the fault memory of single control units, the way VW stores it. This takes the session, because the adapter keeps
     /// talking to one control unit afterwards. The reset at the next connection undoes that.
-    pub fn into_memory_faults(mut self, modules: &[Module]) -> Result<Vec<ModuleMemory>, Error> {
+    pub fn into_memory_faults(mut self) -> Result<Vec<ModuleMemory>, Error> {
         let mut all = Vec::new();
-        for module in modules {
-            let faults = match self.memory_faults(*module) {
+        for module in Module::ALL {
+            let faults = match self.memory_faults(module) {
                 Err(Error::Reply(_) | Error::Unexpected { .. }) => None,
                 other => Some(other?),
             };
-            all.push((*module, faults));
+            all.push((module, faults));
         }
         Ok(all)
     }
 
     fn memory_faults(&mut self, module: Module) -> Result<Vec<MemoryFault>, Error> {
         const COMMAND: &str = "1902AE";
-        self.send_setting(match module {
-            Module::Engine => "ATSH7E0",
-            Module::Transmission => "ATSH7E1",
-        })?;
+        for setting in module.settings() {
+            self.send_setting(setting)?;
+        }
         let mut result = self.query(COMMAND);
         // Code 78 means "still working on it". Asking again is harmless.
         for _ in 0..3 {

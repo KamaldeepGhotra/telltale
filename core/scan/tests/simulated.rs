@@ -95,6 +95,8 @@ fn finds_every_fault_of_the_worn_car() {
         (Level::Watch, "P0300 (engine, history)"),
         (Level::Watch, "P2421 (engine, history)"),
         (Level::NotTested, "The transmission did not answer"),
+        (Level::Act, "C0035 (ABS, active)"),
+        (Level::Ok, "Nothing stored in the airbag"),
         (Level::Act, "fuel pressure is too low"),
         (Level::Ok, "The idle is steady"),
         (Level::Ok, "temperature is normal"),

@@ -146,7 +146,7 @@ Allowed:
 
 Explicitly forbidden (must be rejected, with a unit test for each):
 - Mode `04` (clear codes), Mode `08` (control on-board system), any UDS/KWP service that writes, resets or unlocks (e.g. `10`, `11`, `14`, `27`, `2E`, `2F`, `31`, `34`–`37`, `3B`).
-- `ATPP*` (programmable parameters) and `ATSP*` (set protocol) — both write to the adapter's permanent memory. `ATSH`/`ATCRA` header changes are **not** needed and should be rejected. Exception, approved 2026-12-31: `ATSH7E0` (engine), `ATSH7E1` (transmission) and the read-only request `1902AE`, to read VW fault memory.
+- `ATPP*` (programmable parameters) and `ATSP*` (set protocol) — both write to the adapter's permanent memory. `ATSH`/`ATCRA` header changes are **not** needed and should be rejected. Exception, approved 2026-12-31: the read-only request `1902AE` to read VW fault memory from the engine, transmission, ABS and airbag, with the exact address, filter and flow-control settings (`ATSH`, `ATCRA`, `ATFC`) listed in `allowlist.rs`.
 
 ### 5.4 PID decoders (A, B = data bytes after `41 xx`)
 | PID | Signal | Formula | Unit |
@@ -351,7 +351,7 @@ See §14. ✅ Real car connection works from a laptop or phone test path; suppor
 A one-time check for any car, with no history needed. Jetta first, then other petrol cars.
 - Codes, freeze frame, readiness, self-test results against their limits, and a short live check at idle and at 2500 rpm.
 - Fixed rules turn this into findings with evidence, possible causes and what to check first. Anything not tested is listed.
-- VW fault memory of the engine and transmission, read-only. ABS and airbag need more adapter commands and are not approved.
+- VW fault memory of the engine, transmission, ABS and airbag, read-only.
 - The same kind of rules check every recorded drive. A service list counts distance and time.
 - ✅ The simulated worn car gets every expected finding, a healthy one gets no warnings, and a scan of the real Jetta makes sense.
 

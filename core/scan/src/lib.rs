@@ -13,7 +13,7 @@ pub use trip::check_trip;
 
 use logger::store::Store;
 use logger::{Clock, LogError, identify};
-use protocol::session::{Module, Session};
+use protocol::session::Session;
 use std::sync::atomic::AtomicBool;
 use transport::Transport;
 
@@ -34,8 +34,7 @@ pub fn scan_session<T: Transport, C: Clock>(
     // Last, because the adapter talks to single control units from here on.
     if store.is_volkswagen(vehicle)? {
         on_progress(Progress::Memory);
-        let modules = [Module::Engine, Module::Transmission];
-        evidence.memory = car.into_memory_faults(&modules)?;
+        evidence.memory = car.into_memory_faults()?;
     }
     store.save_health(
         vehicle,

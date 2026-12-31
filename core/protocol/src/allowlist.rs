@@ -6,6 +6,23 @@ const ADAPTER_COMMANDS: [&str; 20] = [
     "ATAT1", "ATAT2", "ATRV", "ATI", "AT@1", "ATDP", "ATDPN", "ATCAF0", "ATCAF1",
 ];
 
+/// Engine, transmission, ABS (713) and airbag (715). The last two are outside the standard range, so
+/// the adapter must be told where their answers come from (`CRA`) and how to ask for the rest of a
+/// long one (`FC`). These settings are gone after a reset and change nothing in the car.
+const VW_FAULT_MEMORY: [&str; 11] = [
+    "ATSH7E0",
+    "ATSH7E1",
+    "ATSH713",
+    "ATSH715",
+    "ATCRA77D",
+    "ATCRA77F",
+    "ATFCSH713",
+    "ATFCSH715",
+    "ATFCSD300000",
+    "ATFCSM1",
+    "1902AE",
+];
+
 /// Returns true only for commands known to be safe. Everything else is refused, including other
 /// spellings of a safe command: the adapter ignores spaces and case, so being strict here means
 /// there is only one form of each command to reason about.
@@ -25,9 +42,9 @@ pub fn is_allowed(cmd: &str) -> bool {
     if matches!(cmd, "03" | "07" | "0A") {
         return true;
     }
-    // VW fault memory: address the engine or the transmission, then ask for its fault list. The list
-    // is the only request of this kind. Its neighbours can reset or change a control unit.
-    if matches!(cmd, "ATSH7E0" | "ATSH7E1" | "1902AE") {
+    // VW fault memory: address one control unit, then ask for its fault list. The list is the only
+    // request of this kind. Its neighbours can reset or change a control unit.
+    if VW_FAULT_MEMORY.contains(&cmd) {
         return true;
     }
     // Freeze frame: one PID, always from frame 00, the only one every car has.

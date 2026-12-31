@@ -32,6 +32,11 @@ struct Settings {
     connected: bool,
     /// The control unit that requests go to. `None` means all of them.
     module: Option<String>,
+    /// Settings for control units outside the standard range, as they were sent.
+    receive: String,
+    flow_header: String,
+    flow_data: String,
+    flow_on: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +49,10 @@ impl Default for Settings {
             protocol: '0',
             connected: false,
             module: None,
+            receive: String::new(),
+            flow_header: String::new(),
+            flow_data: String::new(),
+            flow_on: false,
         }
     }
 }
@@ -117,7 +126,18 @@ impl Elm327 {
             "H0" | "H1" => self.settings.headers = command == "H1",
             // Timing and formatting options with no visible effect here.
             "AT0" | "AT1" | "AT2" | "CAF0" | "CAF1" => {}
-            "SH7E0" | "SH7E1" => self.settings.module = Some(command[2..].to_string()),
+            "SH7E0" | "SH7E1" | "SH713" | "SH715" => {
+                self.settings.module = Some(command[2..].to_string());
+            }
+            "CRA77D" | "CRA77F" => self.settings.receive = command[3..].to_string(),
+            "FCSH713" | "FCSH715" => self.settings.flow_header = command[4..].to_string(),
+            "FCSD300000" => self.settings.flow_data = command[4..].to_string(),
+            // Like the real chip, refuses this mode until its header and data are known.
+            "FCSM1"
+                if !self.settings.flow_header.is_empty() && !self.settings.flow_data.is_empty() =>
+            {
+                self.settings.flow_on = true;
+            }
             _ => {
                 if let Some(number) = command.strip_prefix("SP").or(command.strip_prefix("TP")) {
                     let mut chars = number.chars();
@@ -143,11 +163,7 @@ impl Elm327 {
     /// Returns `None` for services this simulator refuses, such as clearing codes.
     fn obd_request(&mut self, command: &str) -> Option<Vec<String>> {
         let message = match command {
-            // Only the engine keeps a fault memory in this simulator. The transmission is silent.
-            "1902AE" => match self.settings.module.as_deref() {
-                Some("7E0") => Some(self.engine_memory()),
-                _ => None,
-            },
+            "1902AE" => self.fault_memory(),
             "03" => Some(codes(0x43, &self.vehicle.scenario.faults.stored)),
             "07" => Some(codes(0x47, &self.vehicle.scenario.faults.pending)),
             "0A" => Some(codes(0x4A, &self.vehicle.scenario.faults.permanent)),
@@ -198,15 +214,31 @@ impl Elm327 {
     }
 
     /// Every fault ends with how the part failed (always 00 here) and its status.
-    fn engine_memory(&self) -> Vec<u8> {
+    /// The transmission is silent in this simulator, and the airbag has nothing stored.
+    fn fault_memory(&self) -> Option<Vec<u8>> {
+        let settings = &self.settings;
+        let faults = &self.vehicle.scenario.faults;
+        let module = settings.module.as_deref()?;
+        let (list, answers_on) = match module {
+            "7E0" => (&faults.engine_memory[..], None),
+            "713" => (&faults.abs_memory[..], Some("77D")),
+            "715" => (&[][..], Some("77F")),
+            _ => return None,
+        };
+        // Without these settings a real adapter does not see the answer, or only its first part.
+        let reachable =
+            |id| settings.receive == id && settings.flow_header == module && settings.flow_on;
+        if !answers_on.is_none_or(reachable) {
+            return None;
+        }
         let mut message = vec![0x59, 0x02, 0xFF];
-        for fault in &self.vehicle.scenario.faults.engine_memory {
+        for fault in list {
             let (code, status) = fault.split_once(':').expect("a code, a colon and a status");
             let status = u8::from_str_radix(status, 16).expect("the status is a hex byte");
             message.extend(code_bytes(code));
             message.extend([0, status]);
         }
-        message
+        Some(message)
     }
 
     /// The first stored code and the car's present values, as if the fault had just happened.
