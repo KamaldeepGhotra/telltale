@@ -1,5 +1,6 @@
 //! The real session, over real TCP, against the simulator.
 
+use protocol::decode::Outcome;
 use protocol::reply::ReplyError;
 use protocol::session::{CodeKind, Error, Session};
 use sim::server::{Timing, serve};
@@ -10,9 +11,15 @@ use std::time::Duration;
 use transport::TcpTransport;
 
 fn start_simulator(speed: f64) -> String {
+    start(
+        include_str!("../../../sim/scenarios/normal_commute.toml"),
+        speed,
+    )
+}
+
+fn start(text: &str, speed: f64) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    let text = include_str!("../../../sim/scenarios/normal_commute.toml");
     let scenario = Scenario::parse(text).unwrap();
     let timing = Timing {
         speed,
@@ -72,4 +79,28 @@ fn reads_misfire_counts_for_every_cylinder() {
         assert_eq!(results.len(), 2);
         assert!(results.iter().all(|r| r.value == 0 && r.max == 0xFFFF));
     }
+}
+
+#[test]
+fn reads_everything_a_faulty_car_has_stored() {
+    let text = include_str!("../../../sim/scenarios/worn_car.toml");
+    let mut car = connect(&start(text, 1.0));
+    car.initialize().unwrap();
+    assert_eq!(car.trouble_codes(CodeKind::Stored).unwrap(), ["P0302"]);
+    assert_eq!(car.trouble_codes(CodeKind::Pending).unwrap(), ["P0171"]);
+    assert_eq!(car.trouble_codes(CodeKind::Permanent).unwrap(), ["P0302"]);
+    assert!(car.monitor_status().unwrap().mil_on);
+    let frame = car.freeze_frame().unwrap().unwrap();
+    assert_eq!(frame.code, "P0302");
+    let coolant = frame.readings.iter().find(|r| r.signal == "coolant temp");
+    assert_eq!(coolant.unwrap().value, 88.0);
+    assert_eq!(car.self_test(0x3C).unwrap()[0].outcome(), Outcome::Failed);
+    assert_eq!(car.self_test(0xA3).unwrap()[1].value, 140);
+}
+
+#[test]
+fn a_car_without_codes_has_no_freeze_frame() {
+    let mut car = connect(&start_simulator(1.0));
+    car.initialize().unwrap();
+    assert_eq!(car.freeze_frame().unwrap(), None);
 }

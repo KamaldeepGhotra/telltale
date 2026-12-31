@@ -12,8 +12,10 @@ const SUPPORTED: [u8; 20] = [
     0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x44,
     0x46, 0x68, 0x9D, 0x9E,
 ];
-/// Self-test results: misfire counts of cylinders 1 to 4. Not confirmed on the real car yet.
+/// Self-test results: misfire counts of cylinders 1 to 4. The real car has these too.
 const SELF_TESTS: [u8; 4] = [0xA2, 0xA3, 0xA4, 0xA5];
+/// Offered only by a car with this fault.
+const VAPOUR_LEAK: u8 = 0x3C;
 const PADDING: u8 = 0xAA;
 
 pub struct Elm327 {
@@ -137,11 +139,16 @@ impl Elm327 {
     /// Returns `None` for services this simulator refuses, such as clearing codes.
     fn obd_request(&mut self, command: &str) -> Option<Vec<String>> {
         let message = match command {
-            "03" => Some(vec![0x43, 0]),
-            "07" => Some(vec![0x47, 0]),
-            "0A" => Some(vec![0x4A, 0]),
+            "03" => Some(codes(0x43, &self.vehicle.scenario.faults.stored)),
+            "07" => Some(codes(0x47, &self.vehicle.scenario.faults.pending)),
+            "0A" => Some(codes(0x4A, &self.vehicle.scenario.faults.permanent)),
             _ => {
                 let (mode, pid) = command.split_at_checked(2)?;
+                // Freeze frame requests end with the frame number. Only frame 00 exists.
+                let pid = match mode {
+                    "02" => pid.strip_suffix("00")?,
+                    _ => pid,
+                };
                 if pid.len() != 2 {
                     return None;
                 }
@@ -150,7 +157,10 @@ impl Elm327 {
                     "01" => self
                         .live_data(pid)
                         .map(|data| [vec![0x41, pid], data].concat()),
-                    "06" => self_test(pid).map(|data| [vec![0x46], data].concat()),
+                    "02" => self
+                        .freeze_frame(pid)
+                        .map(|data| [vec![0x42, pid, 0], data].concat()),
+                    "06" => self.self_test(pid).map(|data| [vec![0x46], data].concat()),
                     "09" => self.vehicle_info(pid),
                     _ => return None,
                 }
@@ -178,6 +188,41 @@ impl Elm327 {
         }
     }
 
+    /// The first stored code and the car's present values, as if the fault had just happened.
+    fn freeze_frame(&self, pid: u8) -> Option<Vec<u8>> {
+        const SAVED: [u8; 7] = [0x02, 0x04, 0x05, 0x07, 0x0B, 0x0C, 0x0D];
+        let code = self.vehicle.scenario.faults.stored.first()?;
+        match pid {
+            0x02 => Some(code_bytes(code).to_vec()),
+            _ if pid % 0x20 == 0 => bitmap(&SAVED, pid),
+            _ if SAVED.contains(&pid) => self.live_data(pid),
+            _ => None,
+        }
+    }
+
+    /// Two results per cylinder: the average of the last ten drives (0B) and the last or current
+    /// drive (0C). Both are plain counts (24), with 0 to FFFF allowed.
+    fn self_test(&self, id: u8) -> Option<Vec<u8>> {
+        let faults = &self.vehicle.scenario.faults;
+        let mut offered = SELF_TESTS.to_vec();
+        if faults.vapour_leak {
+            offered.insert(0, VAPOUR_LEAK);
+        }
+        if id % 0x20 == 0 {
+            return bitmap(&offered, id).map(|bits| [vec![id], bits].concat());
+        }
+        if !offered.contains(&id) {
+            return None;
+        }
+        if id == VAPOUR_LEAK {
+            // 300 where at most 200 is allowed.
+            return Some(vec![id, 0x80, 0x05, 0x01, 0x2C, 0, 0, 0, 0xC8]);
+        }
+        let count = faults.misfires[usize::from(id - SELF_TESTS[0])];
+        let result = |test| [id, test, 0x24, 0, count, 0, 0, 0xFF, 0xFF];
+        Some([result(0x0B), result(0x0C)].concat())
+    }
+
     fn live_data(&self, pid: u8) -> Option<Vec<u8>> {
         if pid % 0x20 == 0 {
             return bitmap(&SUPPORTED, pid);
@@ -189,12 +234,25 @@ impl Elm327 {
         let ambient = car.scenario.ambient_c;
         let extra_load = (car.load_pct - 21.0).max(0.0);
         Some(match pid {
-            // MIL off, no codes. All supported self-tests are complete.
-            0x01 => vec![0x00, 0b0000_0111, 0b1110_0101, 0x00],
+            // Light on if a code is stored. All supported self-tests are complete.
+            0x01 => vec![
+                light_and_count(&car.scenario.faults.stored),
+                0b0000_0111,
+                0b1110_0101,
+                0x00,
+            ],
             0x04 => vec![percent(car.load_pct)],
             0x05 => vec![celsius(car.coolant_c)],
             0x06 => vec![byte(car.short_trim_pct * 1.28 + 128.0)],
-            0x07 => vec![128],
+            0x07 => {
+                let faults = &car.scenario.faults;
+                let trim = if car.rpm > 1500.0 {
+                    faults.raised_trim_pct
+                } else {
+                    faults.idle_trim_pct
+                };
+                vec![byte(trim * 1.28 + 128.0)]
+            }
             0x0B => vec![byte(car.manifold_kpa)],
             0x0C => word(car.rpm * 4.0),
             0x0D => vec![byte(car.speed_kmh)],
@@ -271,16 +329,30 @@ impl Elm327 {
     }
 }
 
-/// Two results per cylinder: the average of the last ten drives (0B) and the last or current drive
-/// (0C). Both are plain counts (24): zero misfires, with 0 to FFFF allowed.
-fn self_test(id: u8) -> Option<Vec<u8>> {
-    if id % 0x20 == 0 {
-        return bitmap(&SELF_TESTS, id).map(|bits| [vec![id], bits].concat());
+fn light_and_count(stored: &[String]) -> u8 {
+    if stored.is_empty() {
+        0
+    } else {
+        0x80 | stored.len() as u8
     }
-    let result = |test| [id, test, 0x24, 0, 0, 0, 0, 0xFF, 0xFF];
-    SELF_TESTS
-        .contains(&id)
-        .then(|| [result(0x0B), result(0x0C)].concat())
+}
+
+/// The number of codes, then two bytes for each.
+fn codes(header: u8, list: &[String]) -> Vec<u8> {
+    let bytes = list.iter().flat_map(|code| code_bytes(code));
+    [header, list.len() as u8]
+        .into_iter()
+        .chain(bytes)
+        .collect()
+}
+
+/// `P0301` becomes 03 01. The letter takes the two highest bits.
+fn code_bytes(code: &str) -> [u8; 2] {
+    let letter = "PCBU"
+        .find(&code[..1])
+        .expect("codes start with P, C, B or U") as u16;
+    let digits = u16::from_str_radix(&code[1..], 16).expect("codes end with hex digits");
+    (letter << 14 | digits).to_be_bytes()
 }
 
 /// One bit per PID from `base + 1` to `base + 32`. The last bit announces the next block.

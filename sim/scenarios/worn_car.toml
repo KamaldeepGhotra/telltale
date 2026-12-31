@@ -1,0 +1,33 @@
+# A warm, neglected car standing still: idles for 60 s, then holds 2500 rpm for 60 s, then idles.
+# An air leak makes it run lean at idle, cylinder 2 misfires, and the alternator is weak.
+
+vin = "SIMULATEDWORNCAR1" # deliberately not a real VIN
+ambient_c = 10.0
+start_coolant_c = 88.0
+fuel_level_pct = 40.0
+resting_v = 12.1
+crank_dip_v = 3.5
+adapter_offset_v = -0.76
+
+[[phases]]
+duration_s = 60
+speed_kmh = 0
+
+[[phases]]
+duration_s = 60
+speed_kmh = 0
+rpm = 2500
+
+[[phases]]
+duration_s = 600
+speed_kmh = 0
+
+[faults]
+stored = ["P0302"]
+pending = ["P0171"]
+permanent = ["P0302"]
+misfires = [1, 140, 0, 2]
+idle_trim_pct = 18.0
+raised_trim_pct = 3.0
+vapour_leak = true
+charging_v = 12.4

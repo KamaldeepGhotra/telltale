@@ -27,6 +27,52 @@ pub struct SelfTestResult {
     pub max: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
+    Passed,
+    Failed,
+    /// The car has no result yet, which is not the same as a pass.
+    NotRun,
+}
+
+impl SelfTestResult {
+    /// Compares the value with the limits that the car itself reports.
+    pub fn outcome(&self) -> Outcome {
+        if (self.value, self.min, self.max) == (0, 0, 0) {
+            return Outcome::NotRun;
+        }
+        // From 80 on, the standard's scalings are signed.
+        let number = |raw: u16| match self.unit {
+            0x80.. => i32::from(raw as i16),
+            _ => i32::from(raw),
+        };
+        if (number(self.min)..=number(self.max)).contains(&number(self.value)) {
+            Outcome::Passed
+        } else {
+            Outcome::Failed
+        }
+    }
+}
+
+/// What a mode 06 monitor number stands for in the standard.
+pub fn self_test_name(monitor: u8) -> &'static str {
+    match monitor {
+        0x01..=0x10 => "oxygen sensor",
+        0x21..=0x24 => "catalyst",
+        0x31..=0x34 => "exhaust gas recirculation",
+        0x35..=0x38 => "variable valve timing",
+        0x39..=0x3C => "fuel vapour leak check",
+        0x3D => "fuel vapour purge flow",
+        0x41..=0x50 => "oxygen sensor heater",
+        0x61..=0x64 => "heated catalyst",
+        0x71..=0x74 => "secondary air",
+        0x81..=0x84 => "fuel system",
+        0x85..=0x86 => "boost pressure",
+        0xA1..=0xAD => "misfire",
+        _ => "manufacturer-specific self-test",
+    }
+}
+
 /// Decodes the data bytes that follow `41 <pid>`.
 /// Returns `None` if we have no formula for the PID or the data is too short.
 pub fn pid(pid: u8, data: &[u8]) -> Option<Vec<Reading>> {
@@ -45,6 +91,8 @@ pub fn pid(pid: u8, data: &[u8]) -> Option<Vec<Reading>> {
         0x05 => ("coolant temp", celsius, "°C"),
         0x06 => ("short-term fuel trim", trim, "%"),
         0x07 => ("long-term fuel trim", trim, "%"),
+        0x08 => ("short-term fuel trim, bank 2", trim, "%"),
+        0x09 => ("long-term fuel trim, bank 2", trim, "%"),
         0x0B => ("manifold pressure", a, "kPa"),
         0x0C => ("engine speed", word? / 4.0, "rpm"),
         0x0D => ("vehicle speed", a, "km/h"),

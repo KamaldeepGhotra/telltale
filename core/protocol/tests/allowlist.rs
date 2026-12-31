@@ -3,7 +3,7 @@ use protocol::allowlist::is_allowed;
 #[test]
 fn accepts_read_only_obd_requests() {
     for cmd in [
-        "0100", "010C", "019D", "01FF", "03", "07", "0A", "0902", "0600",
+        "0100", "010C", "019D", "01FF", "03", "07", "0A", "0902", "0600", "020200", "020C00",
     ] {
         assert!(is_allowed(cmd), "{cmd}");
     }
@@ -33,7 +33,7 @@ macro_rules! rejects {
 rejects! {
     rejects_mode_04_clear_codes: "04", "0400";
     rejects_mode_08_control_system: "08", "0801";
-    rejects_mode_02_not_on_the_list: "020C00";
+    rejects_malformed_freeze_frame_requests: "02", "0200", "020C", "020C01", "020C0000", "02GG00";
     rejects_uds_10_session_control: "1003";
     rejects_uds_11_ecu_reset: "1101";
     rejects_uds_14_clear_diagnostics: "14FFFFFF";

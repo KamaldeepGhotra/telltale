@@ -25,6 +25,10 @@ pub fn is_allowed(cmd: &str) -> bool {
     if matches!(cmd, "03" | "07" | "0A") {
         return true;
     }
+    // Freeze frame: one PID, always from frame 00, the only one every car has.
+    if let Some(rest) = cmd.strip_prefix("02") {
+        return rest.strip_suffix("00").is_some_and(is_hex_byte);
+    }
     // Live data, self-test results and vehicle information take exactly one byte.
     ["01", "06", "09"]
         .iter()

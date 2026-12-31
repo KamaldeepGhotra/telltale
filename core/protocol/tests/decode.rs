@@ -90,3 +90,26 @@ fn knows_which_pids_it_can_decode() {
     assert!(decode::is_known(0x0C) && decode::is_known(0x68) && decode::is_known(0x9D));
     assert!(!decode::is_known(0x01) && !decode::is_known(0xEE));
 }
+
+#[test]
+fn compares_a_self_test_with_the_limits_of_the_car() {
+    use protocol::decode::{Outcome, SelfTestResult};
+    let outcome = |unit, value, min, max| {
+        let test = 1;
+        SelfTestResult {
+            test,
+            unit,
+            value,
+            min,
+            max,
+        }
+        .outcome()
+    };
+    assert_eq!(outcome(0x05, 5, 5, 10), Outcome::Passed);
+    assert_eq!(outcome(0x05, 11, 5, 10), Outcome::Failed);
+    assert_eq!(outcome(0x24, 0, 0, 0xFFFF), Outcome::Passed);
+    assert_eq!(outcome(0x05, 0, 0, 0), Outcome::NotRun);
+    // Signed: -1 lies between -10 and 10. Read as unsigned it would not.
+    assert_eq!(outcome(0x85, 0xFFFF, 0xFFF6, 10), Outcome::Passed);
+    assert_eq!(outcome(0x85, 0xFFF0, 0xFFF6, 10), Outcome::Failed);
+}

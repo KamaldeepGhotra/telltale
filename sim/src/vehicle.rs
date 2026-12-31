@@ -23,6 +23,25 @@ pub struct Scenario {
     /// How far the adapter's voltage reading is from the car's real voltage.
     pub adapter_offset_v: f64,
     pub phases: Vec<Phase>,
+    #[serde(default)]
+    pub faults: Faults,
+}
+
+/// What is wrong with the car. Nothing, unless the scenario says so.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Faults {
+    pub stored: Vec<String>,
+    pub pending: Vec<String>,
+    pub permanent: Vec<String>,
+    /// Misfires per cylinder on the last drive.
+    pub misfires: [u8; 4],
+    /// Long-term fuel trim at idle and above 1500 rpm.
+    pub idle_trim_pct: f64,
+    pub raised_trim_pct: f64,
+    pub vapour_leak: bool,
+    /// Voltage with the engine running. 14.5 if not given.
+    pub charging_v: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -30,6 +49,8 @@ pub struct Scenario {
 pub struct Phase {
     pub duration_s: f64,
     pub speed_kmh: f64,
+    /// Engine speed held with the accelerator. Only for a parked car.
+    pub rpm: Option<f64>,
 }
 
 impl Scenario {
@@ -91,7 +112,7 @@ impl Vehicle {
     }
 
     fn update(&mut self, t: f64) {
-        let (engine, target_speed) = self.plan_at(t);
+        let (engine, target_speed, held_rpm) = self.plan_at(t);
         self.engine = engine;
         match engine {
             Engine::KeyOn => self.stand_still(0.0, self.scenario.resting_v - 0.1),
@@ -101,26 +122,26 @@ impl Vehicle {
                 let dip = self.scenario.crank_dip_v * (1.0 - recovery);
                 self.stand_still(200.0, self.scenario.resting_v - dip);
             }
-            Engine::Running => self.run(t, target_speed),
+            Engine::Running => self.run(t, target_speed, held_rpm),
             Engine::Off => self.stand_still(0.0, self.scenario.resting_v),
         }
     }
 
-    fn plan_at(&self, t: f64) -> (Engine, f64) {
+    fn plan_at(&self, t: f64) -> (Engine, f64, Option<f64>) {
         if t < KEY_ON_S {
-            return (Engine::KeyOn, 0.0);
+            return (Engine::KeyOn, 0.0, None);
         }
         let mut phase_end = KEY_ON_S + CRANK_S;
         if t < phase_end {
-            return (Engine::Cranking, 0.0);
+            return (Engine::Cranking, 0.0, None);
         }
         for phase in &self.scenario.phases {
             phase_end += phase.duration_s;
             if t < phase_end {
-                return (Engine::Running, phase.speed_kmh);
+                return (Engine::Running, phase.speed_kmh, phase.rpm);
             }
         }
-        (Engine::Off, 0.0)
+        (Engine::Off, 0.0, None)
     }
 
     fn stand_still(&mut self, rpm: f64, voltage: f64) {
@@ -133,7 +154,7 @@ impl Vehicle {
         self.short_trim_pct = 0.0;
     }
 
-    fn run(&mut self, t: f64, target_speed: f64) {
+    fn run(&mut self, t: f64, target_speed: f64, held_rpm: Option<f64>) {
         // Accelerate at up to 7 km/h per second, brake at up to 10.
         let change = (target_speed - self.speed_kmh).clamp(-10.0 * STEP_S, 7.0 * STEP_S);
         self.speed_kmh += change;
@@ -141,13 +162,14 @@ impl Vehicle {
 
         let cold_idle = 4.0 * (20.0 - self.coolant_c).max(0.0);
         let idle_rpm = 750.0 + cold_idle + 5.0 * (t * 1.7).sin();
-        self.rpm = idle_rpm.max(self.speed_kmh * rpm_per_kmh(self.speed_kmh));
+        let driven_rpm = self.speed_kmh * rpm_per_kmh(self.speed_kmh);
+        self.rpm = idle_rpm.max(driven_rpm).max(held_rpm.unwrap_or(0.0));
         self.load_pct =
             (IDLE_LOAD_PCT + 0.12 * self.speed_kmh + 6.0 * acceleration).clamp(0.0, 100.0);
         self.manifold_kpa = 33.0 + (self.load_pct - IDLE_LOAD_PCT) * 1.2;
         self.fuel_rate_gs = 0.5 * (self.rpm / 750.0) * (self.load_pct / IDLE_LOAD_PCT);
         self.short_trim_pct = 2.0 * (t / 7.0).sin();
-        self.voltage = 14.5;
+        self.voltage = self.scenario.faults.charging_v.unwrap_or(14.5);
 
         // Burning fuel heats the coolant. The thermostat stops it at its opening temperature.
         let heating = 0.15 * self.fuel_rate_gs;

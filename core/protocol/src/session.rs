@@ -33,6 +33,13 @@ pub enum CodeKind {
     Permanent,
 }
 
+/// What the engine was doing at the moment it stored a trouble code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FreezeFrame {
+    pub code: String,
+    pub readings: Vec<Reading>,
+}
+
 /// Owns the transport and never hands it out, so nothing can go around `send`.
 pub struct Session<T: Transport> {
     transport: T,
@@ -100,24 +107,24 @@ impl<T: Transport> Session<T> {
 
     /// Asks the car which PIDs it supports.
     pub fn supported_pids(&mut self) -> Result<BTreeSet<u8>, Error> {
-        self.supported("01")
+        self.supported("01", "")
     }
 
     /// Asks the car which self-test results (mode 06) it offers. A2 to A5 are the misfire counts of
     /// cylinders 1 to 4.
     pub fn supported_self_tests(&mut self) -> Result<BTreeSet<u8>, Error> {
-        self.supported("06")
+        self.supported("06", "")
     }
 
     /// The last number of each block of 32 says whether there is another block. Numbers above C0
     /// are not used in this project.
-    fn supported(&mut self, mode: &str) -> Result<BTreeSet<u8>, Error> {
+    fn supported(&mut self, mode: &str, frame: &str) -> Result<BTreeSet<u8>, Error> {
         let mut pids = BTreeSet::new();
         for base in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0] {
             if base != 0 && !pids.remove(&base) {
                 break;
             }
-            for data in self.answers(&format!("{mode}{base:02X}"))? {
+            for data in self.answers(&format!("{mode}{base:02X}{frame}"))? {
                 pids.extend(decode::supported_pids(base, &data));
             }
         }
@@ -163,6 +170,34 @@ impl<T: Transport> Session<T> {
             codes.extend(list.chunks(2).map(|c| decode::trouble_code(c[0], c[1])));
         }
         Ok(codes)
+    }
+
+    /// Readings saved with a trouble code, or `None` if the car holds none.
+    pub fn freeze_frame(&mut self) -> Result<Option<FreezeFrame>, Error> {
+        let answers = match self.answers("020200") {
+            Err(Error::Reply(ReplyError::NoData)) => return Ok(None),
+            other => other?,
+        };
+        // A control unit without a frame may answer with code 0000.
+        let Some(code) = answers.iter().find_map(|data| match data[..] {
+            [a, b, ..] if (a, b) != (0, 0) => Some(decode::trouble_code(a, b)),
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        let mut readings = Vec::new();
+        for pid in self.supported("02", "00")? {
+            if !decode::is_known(pid) {
+                continue;
+            }
+            match self.answers(&format!("02{pid:02X}00")) {
+                Ok(data) => readings.extend(decode::pid(pid, &data[0]).unwrap_or_default()),
+                // One missing value does not make the others less useful.
+                Err(Error::Reply(_) | Error::Unexpected { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Some(FreezeFrame { code, readings }))
     }
 
     /// Check-engine light, code count and unfinished self-tests, combined over all control units.
