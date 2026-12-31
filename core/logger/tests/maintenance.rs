@@ -97,3 +97,38 @@ fn the_standard_interval_stays_known_after_a_change() {
         (Some(16_000.0), Some(12.0))
     );
 }
+
+#[test]
+fn the_expected_date_follows_how_much_the_car_is_driven() {
+    let (mut store, car) = car("expected");
+    store
+        .add_service(car, OIL, NOW - 40.0 * DAY, Some(40_000.0))
+        .unwrap();
+    store.add_odometer(car, NOW - 5.0 * DAY, 49_500.0).unwrap();
+    store.add_odometer(car, NOW, 50_000.0).unwrap();
+    // Five days say too little, so only the year counts.
+    let only_time = oil(&store, car, NOW);
+    assert_eq!(only_time.expected_ts, only_time.due_ts);
+    // 100 km a day over 20 days, and 6000 km left.
+    store.add_odometer(car, NOW - 20.0 * DAY, 48_000.0).unwrap();
+    let days = (oil(&store, car, NOW).expected_ts.unwrap() - NOW) / DAY;
+    assert!((days - 60.0).abs() < 0.01, "{days}");
+}
+
+#[test]
+fn a_note_is_linked_to_the_drive_of_that_day() {
+    let (mut store, car) = car("notes");
+    let trip = logger::store::NewTrip {
+        start_ts: NOW,
+        start_coolant_c: None,
+        ambient_c: None,
+    };
+    let trip = store.begin_trip(car, &trip).unwrap();
+    store.add_note(car, NOW + 600.0, "rattle").unwrap();
+    store.add_note(car, NOW + 3.0 * DAY, "smell").unwrap();
+    let notes = store.notes(car).unwrap();
+    assert_eq!((&notes[0].text[..], notes[0].trip), ("smell", None));
+    assert_eq!((&notes[1].text[..], notes[1].trip), ("rattle", Some(trip)));
+    store.delete_note(notes[0].id).unwrap();
+    assert_eq!(store.notes(car).unwrap().len(), 1);
+}

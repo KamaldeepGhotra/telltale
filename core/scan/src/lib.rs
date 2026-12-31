@@ -5,10 +5,14 @@
 
 pub mod assess;
 pub mod collect;
+pub mod compare;
+pub mod overview;
 pub mod trip;
 
-pub use assess::assess;
+pub use assess::{assess, measures};
 pub use collect::{Evidence, Live, Progress, Readings, collect};
+pub use compare::{Change, Comparison, compare};
+pub use overview::{Overview, battery, overview};
 pub use trip::check_trip;
 
 use logger::store::Store;
@@ -43,9 +47,8 @@ pub fn scan_session<T: Transport, C: Clock>(
         &evidence.pending,
         &evidence.status,
     )?;
-    Ok(Some(store.add_scan(
-        vehicle,
-        started,
-        &assess(&evidence),
-    )?))
+    let (findings, measures) = (assess(&evidence), measures(&evidence));
+    Ok(Some(
+        store.add_scan(vehicle, started, &findings, &measures)?,
+    ))
 }

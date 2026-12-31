@@ -99,3 +99,17 @@ CREATE TABLE IF NOT EXISTS service_intervals (
     every_months REAL,
     PRIMARY KEY (vehicle_id, item)
 );
+-- The numbers behind a report, so that two scans can be compared.
+CREATE TABLE IF NOT EXISTS scan_values (
+    scan_id INTEGER NOT NULL REFERENCES scans(id),
+    name TEXT NOT NULL,
+    value REAL NOT NULL,
+    unit TEXT NOT NULL,
+    PRIMARY KEY (scan_id, name)
+);
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    ts REAL NOT NULL,
+    text TEXT NOT NULL
+);

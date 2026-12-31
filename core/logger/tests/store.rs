@@ -190,8 +190,8 @@ fn reports_and_codes_belong_to_one_car() {
     assert!(store.open_codes(jetta).unwrap().is_empty());
     assert_eq!(store.open_codes(outlander).unwrap().len(), 1);
 
-    store.add_scan(outlander, 1.0, &[]).unwrap();
-    store.add_scan(jetta, 2.0, &[]).unwrap();
+    store.add_scan(outlander, 1.0, &[], &[]).unwrap();
+    store.add_scan(jetta, 2.0, &[], &[]).unwrap();
     let cars: Vec<_> = store.scans().unwrap().into_iter().map(|s| s.car).collect();
     // Position 7 of the first VIN is a digit, so its year is not certain and is left out.
     assert_eq!(cars, ["Volkswagen", "2014 Mitsubishi"]);

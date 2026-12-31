@@ -1,5 +1,6 @@
 //! Keeps everything in one SQLite file. The file holds the real VIN, so it must stay private.
 
+use crate::diary::Measure;
 use crate::trip::RUNNING_ABOVE_RPM;
 use protocol::decode::MonitorStatus;
 use protocol::session::CodeKind;
@@ -416,13 +417,25 @@ impl Store {
     }
 
     /// Saves a whole report, or nothing if something fails.
-    pub fn add_scan(&mut self, vehicle: i64, ts: f64, findings: &[Finding]) -> Result<i64> {
+    pub fn add_scan(
+        &mut self,
+        vehicle: i64,
+        ts: f64,
+        findings: &[Finding],
+        measures: &[Measure],
+    ) -> Result<i64> {
         let all = self.db.transaction()?;
         all.execute(
             "INSERT INTO scans (vehicle_id, ts) VALUES (?1, ?2)",
             params![vehicle, ts],
         )?;
         let scan = all.last_insert_rowid();
+        for m in measures {
+            all.execute(
+                "INSERT INTO scan_values (scan_id, name, value, unit) VALUES (?1, ?2, ?3, ?4)",
+                params![scan, m.name, m.value, m.unit],
+            )?;
+        }
         for f in findings {
             all.execute(
                 "INSERT INTO findings (scan_id, area, level, title, evidence, causes, check_first, code)

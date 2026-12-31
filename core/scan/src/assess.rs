@@ -2,6 +2,7 @@
 //! figures from a car maker, so a finding always says "can" and never states a diagnosis as fact.
 
 use crate::collect::{Evidence, Live, Readings};
+use logger::diary::Measure;
 use logger::store::{Finding, Level};
 use protocol::decode::{Outcome, self_test_name};
 use protocol::session::Module;
@@ -279,14 +280,7 @@ fn self_tests(e: &Evidence, all: &mut Vec<Finding>) {
 
 fn misfires(e: &Evidence, all: &mut Vec<Finding>) {
     const AREA: &str = "Misfires";
-    // A2 is cylinder 1. Result 0C with scaling 24 is the count for this or the last drive.
-    let counts: Vec<(u8, u16)> = e
-        .self_tests
-        .iter()
-        .flatten()
-        .filter(|(m, r)| (0xA2..=0xAD).contains(m) && r.test == 0x0C && r.unit == 0x24)
-        .map(|(m, r)| (m - 0xA1, r.value))
-        .collect();
+    let counts = misfire_counts(e);
     let Some(worst) = counts.iter().max_by_key(|(_, n)| *n) else {
         let title = "This car does not offer misfire counts";
         all.push(finding(AREA, Level::NotTested, title, ""));
@@ -317,6 +311,56 @@ fn misfires(e: &Evidence, all: &mut Vec<Finding>) {
             "Find out when the spark plugs were last replaced.",
         ));
     }
+}
+
+/// Numbers worth following from scan to scan.
+pub fn measures(e: &Evidence) -> Vec<Measure> {
+    let mut all = Vec::new();
+    let mut add = |name: String, value: Option<f64>, unit: &str| {
+        all.extend(value.map(|value| Measure {
+            name,
+            value,
+            unit: unit.to_string(),
+        }));
+    };
+    for (live, when) in [(&e.idle, "at idle"), (&e.raised, "at 2500 rpm")] {
+        let Live::Done(r) = live else { continue };
+        // Judged only when warm, so compared only when warm.
+        if median(r, "coolant temp").is_some_and(|c| c >= WARM_C) {
+            for (bank, short, long) in TRIMS {
+                let trim = median(r, short).zip(median(r, long)).map(|(s, l)| s + l);
+                add(format!("Fuel correction {when}{bank}"), trim, "%");
+            }
+        }
+        add(
+            format!("Fuel pressure {when}"),
+            median(r, "fuel rail pressure").map(|p| p / 100.0),
+            "bar",
+        );
+    }
+    if let Live::Done(r) = &e.idle {
+        add(
+            "Charging voltage".to_string(),
+            median(r, "control module voltage"),
+            "V",
+        );
+    }
+    let counts = misfire_counts(e);
+    if !counts.is_empty() {
+        let total = counts.iter().map(|(_, n)| f64::from(*n)).sum();
+        add("Misfires, all cylinders".to_string(), Some(total), "");
+    }
+    all
+}
+
+/// Cylinder and misfires on this or the last drive. A2 is cylinder 1. Result 0C with scaling 24 is
+/// that count.
+fn misfire_counts(e: &Evidence) -> Vec<(u8, u16)> {
+    let results = e.self_tests.iter().flatten();
+    results
+        .filter(|(m, r)| (0xA2..=0xAD).contains(m) && r.test == 0x0C && r.unit == 0x24)
+        .map(|(m, r)| (m - 0xA1, r.value))
+        .collect()
 }
 
 fn live(e: &Evidence, all: &mut Vec<Finding>) {

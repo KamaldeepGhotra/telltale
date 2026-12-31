@@ -3,9 +3,10 @@
 use crate::store::Store;
 use rusqlite::{OptionalExtension, Result, params};
 
-const MONTH_S: f64 = 30.44 * 86_400.0;
+const DAY_S: f64 = 86_400.0;
+const MONTH_S: f64 = 30.44 * DAY_S;
 const SOON_KM: f64 = 1_000.0;
-const SOON_S: f64 = 30.0 * 86_400.0;
+const SOON_S: f64 = 30.0 * DAY_S;
 
 struct Interval {
     item: &'static str,
@@ -53,6 +54,8 @@ pub struct Service {
     pub last_km: Option<f64>,
     pub due_ts: Option<f64>,
     pub due_km: Option<f64>,
+    /// When it will probably be due, with the distance driven per day so far.
+    pub expected_ts: Option<f64>,
     pub due: Due,
 }
 
@@ -70,9 +73,30 @@ impl Store {
         self.db.query_row(sql, [vehicle], row).optional()
     }
 
+    /// From the odometer readings of the last three months. `None` if they cover less than two
+    /// weeks, because a few days say little about a usual week.
+    fn km_per_day(&self, vehicle: i64, now: f64) -> Result<Option<f64>> {
+        let sql = "SELECT MIN(ts), MAX(ts), MIN(km), MAX(km) FROM odometer WHERE vehicle_id = ?1 AND ts > ?2";
+        let since = now - 90.0 * DAY_S;
+        let ends = self.db.query_row(sql, params![vehicle, since], |row| {
+            Ok((
+                row.get::<_, Option<f64>>(0)?,
+                row.get::<_, Option<f64>>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+            ))
+        })?;
+        let (Some(first), Some(last), Some(low), Some(high)) = ends else {
+            return Ok(None);
+        };
+        let days = (last - first) / DAY_S;
+        Ok((days >= 14.0 && high > low).then_some((high - low) / days))
+    }
+
     /// Every service of the schedule, most pressing first.
     pub fn maintenance(&self, vehicle: i64, now: f64) -> Result<Vec<Service>> {
         let odometer = self.odometer(vehicle)?.map(|(_, km)| km);
+        let km_per_day = self.km_per_day(vehicle, now)?;
         let mut all = Vec::new();
         for standard in &SCHEDULE {
             let sql = "SELECT every_km, every_months FROM service_intervals WHERE vehicle_id = ?1 AND item = ?2";
@@ -98,6 +122,10 @@ impl Store {
                 .map(|(last, every)| last + every * MONTH_S);
             let left_km = due_km.zip(odometer).map(|(due, km)| due - km);
             let left_s = due_ts.map(|due| due - now);
+            let by_distance = left_km
+                .zip(km_per_day)
+                .map(|(left, rate)| now + left / rate * DAY_S);
+            let expected_ts = [due_ts, by_distance].into_iter().flatten().reduce(f64::min);
             let under = |km: f64, s: f64| {
                 left_km.is_some_and(|left| left < km) || left_s.is_some_and(|left| left < s)
             };
@@ -120,6 +148,7 @@ impl Store {
                 last_km,
                 due_ts,
                 due_km,
+                expected_ts,
                 due,
             });
         }
