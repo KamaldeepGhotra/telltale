@@ -5,6 +5,8 @@ struct ServiceView: View {
     @State private var list: Maintenance?
     @State private var problem: String?
     @State private var editing: Service?
+    @AppStorage(Reminders.key) private var remind = false
+    @State private var refused = false
 
     var body: some View {
         NavigationStack {
@@ -15,6 +17,11 @@ struct ServiceView: View {
                     let blank = list.services.filter { $0.due == .unknown }
                     if let km = list.odometerKm { LabeledContent("Odometer", value: distance(km)) }
                     if !known.isEmpty { Section("Tracked") { rows(known, list) } }
+                    Section {
+                        Toggle("Remind me", isOn: $remind)
+                    } footer: {
+                        Text(refused ? "Notifications are off for Telltale. Turn them on in Settings > Apps > Telltale." : "A notification about a month before a tracked item is due. The date for distance is estimated from how much you drive.")
+                    }
                     Section {
                         rows(blank, list)
                     } header: {
@@ -32,6 +39,17 @@ struct ServiceView: View {
             .navigationTitle("Service")
             .onAppear(perform: load)
             .refreshable { load() }
+            .onChange(of: remind) { _, on in
+                Task {
+                    if on, await !Reminders.ask() {
+                        remind = false
+                        refused = true
+                    } else if on {
+                        refused = false
+                    }
+                    await Reminders.update()
+                }
+            }
             .sheet(item: $editing, onDismiss: load) { service in
                 if let list { ServiceForm(car: list.car, service: service, odometer: list.odometerKm) }
             }
@@ -49,6 +67,7 @@ struct ServiceView: View {
         do {
             list = try History.open(database: Database.path).maintenance(now: Date.now.timeIntervalSince1970)
             problem = nil
+            Task { await Reminders.update() }
         } catch {
             problem = error.localizedDescription
         }

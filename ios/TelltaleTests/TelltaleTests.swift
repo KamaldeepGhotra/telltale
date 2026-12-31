@@ -125,6 +125,25 @@ final class TelltaleTests: XCTestCase {
         XCTAssertFalse(drive.active)
     }
 
+    func testAReminderComesAMonthAheadAndOnlyOnce() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day = 86_400.0
+        func service(_ due: Due, inDays days: Double) -> Service {
+            Service(item: "Oil", everyKm: nil, everyMonths: 12, standardKm: nil, standardMonths: 12,
+                    lastTs: due == .unknown ? nil : now.timeIntervalSince1970 - 300 * day, lastKm: nil, dueTs: nil, dueKm: nil,
+                    expectedTs: now.timeIntervalSince1970 + days * day, due: due)
+        }
+        let later = Reminders.plan(service(.later, inDays: 100), now: now, told: nil)
+        XCTAssertEqual(later!.date.timeIntervalSince(now) / day, 70, accuracy: 1.1)
+        let soon = Reminders.plan(service(.soon, inDays: 10), now: now, told: nil)
+        XCTAssertLessThanOrEqual(soon!.date.timeIntervalSince(now), day * 1.05)
+        // It appeared yesterday, so it does not come again for this round.
+        XCTAssertNil(Reminders.plan(service(.soon, inDays: 10), now: now, told: now.timeIntervalSince1970 - day))
+        // A reminder from before the last service does not count.
+        XCTAssertNotNil(Reminders.plan(service(.soon, inDays: 10), now: now, told: now.timeIntervalSince1970 - 400 * day))
+        XCTAssertNil(Reminders.plan(service(.unknown, inDays: 10), now: now, told: nil), "blank items never remind")
+    }
+
     func testEveryCodeHasAReadableExplanation() {
         XCTAssertGreaterThan(CodeText.all.count, 40)
         for (code, text) in CodeText.all {

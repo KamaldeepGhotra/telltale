@@ -19,6 +19,10 @@ struct TelltaleApp: App {
                 Tab("Service", systemImage: "wrench.and.screwdriver") { ServiceView() }
                 Tab("Health", systemImage: "heart.text.square") { HealthView() }
             }
+            // A drive brings a new odometer reading, which can move the dates.
+            .onChange(of: drive.active) { _, active in
+                if !active { Task { await Reminders.update() } }
+            }
         }
     }
 }

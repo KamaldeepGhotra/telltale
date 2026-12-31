@@ -375,6 +375,8 @@ pub struct Service {
     pub last_km: Option<f64>,
     pub due_ts: Option<f64>,
     pub due_km: Option<f64>,
+    /// When it will probably be due, with the distance driven per day so far.
+    pub expected_ts: Option<f64>,
     pub due: Due,
 }
 
@@ -385,6 +387,72 @@ pub struct Maintenance {
     pub odometer_km: Option<f64>,
     /// Most pressing first.
     pub services: Vec<Service>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Overview {
+    /// `NotTested` as long as there is neither a scan nor a drive.
+    pub level: Level,
+    /// Only what needs attention, most serious first.
+    pub findings: Vec<Finding>,
+    pub scan_ts: Option<f64>,
+    /// How many of the latest drives were looked at.
+    pub drives: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum Change {
+    New,
+    Worse,
+    Better,
+    Gone,
+    /// It was there before, and this scan could not look.
+    NotChecked,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Changed {
+    pub change: Change,
+    pub finding: Finding,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Measured {
+    pub name: String,
+    pub unit: String,
+    pub before: f64,
+    pub now: f64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Comparison {
+    pub since: f64,
+    pub changes: Vec<Changed>,
+    pub measures: Vec<Measured>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EngineStart {
+    pub ts: f64,
+    pub dip_v: f64,
+    pub coolant_c: Option<f64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Battery {
+    pub starts: Vec<EngineStart>,
+    /// How many starts a verdict needs.
+    pub needed: u32,
+    pub verdict: Option<Finding>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Note {
+    pub id: i64,
+    pub ts: f64,
+    pub text: String,
+    /// The drive it was written on or soon after.
+    pub trip: Option<i64>,
 }
 
 /// Finishes trips that were cut off, for example when iOS ended the app. Call this when the app
@@ -486,6 +554,7 @@ impl History {
                     last_km: s.last_km,
                     due_ts: s.due_ts,
                     due_km: s.due_km,
+                    expected_ts: s.expected_ts,
                     due: match s.due {
                         maintenance::Due::Overdue => Due::Overdue,
                         maintenance::Due::Soon => Due::Soon,
@@ -495,6 +564,100 @@ impl History {
                 })
                 .collect(),
         }))
+    }
+
+    /// One answer from everything known about the car that was connected last.
+    pub fn overview(&self, now: f64) -> Result<Option<Overview>, HistoryError> {
+        let store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(None);
+        };
+        let o = scan::overview(&store, car, now)?;
+        Ok(Some(Overview {
+            level: level(o.level),
+            findings: translate(o.findings),
+            scan_ts: o.scan_ts,
+            drives: o.drives as u32,
+        }))
+    }
+
+    /// What changed since the scan before this one, or nothing if it was the first.
+    pub fn compare_scan(&self, scan: i64) -> Result<Option<Comparison>, HistoryError> {
+        let Some(c) = scan::compare(&self.store(), scan)? else {
+            return Ok(None);
+        };
+        let changes = c.changes.into_iter().map(|(change, finding)| Changed {
+            change: match change {
+                scan::Change::New => Change::New,
+                scan::Change::Worse => Change::Worse,
+                scan::Change::Better => Change::Better,
+                scan::Change::Gone => Change::Gone,
+                scan::Change::NotChecked => Change::NotChecked,
+            },
+            finding: translate_one(finding),
+        });
+        let measures = c.measures.into_iter().map(|(now, before)| Measured {
+            name: now.name,
+            unit: now.unit,
+            before,
+            now: now.value,
+        });
+        Ok(Some(Comparison {
+            since: c.since,
+            changes: changes.collect(),
+            measures: measures.collect(),
+        }))
+    }
+
+    /// How far the voltage fell at each engine start, oldest first.
+    pub fn battery(&self) -> Result<Battery, HistoryError> {
+        let store = self.store();
+        let starts = match last_car(&store)? {
+            Some(car) => store.crankings(car)?,
+            None => Vec::new(),
+        };
+        let verdict = scan::battery(&starts).map(translate_one);
+        let starts = starts.into_iter().map(|s| EngineStart {
+            ts: s.ts,
+            dip_v: s.dip_v,
+            coolant_c: s.coolant_c,
+        });
+        Ok(Battery {
+            starts: starts.collect(),
+            needed: scan::overview::ENOUGH_STARTS as u32,
+            verdict,
+        })
+    }
+
+    /// Newest first.
+    pub fn notes(&self) -> Result<Vec<Note>, HistoryError> {
+        let store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(Vec::new());
+        };
+        let notes = store.notes(car)?.into_iter();
+        Ok(notes
+            .map(|n| Note {
+                id: n.id,
+                ts: n.ts,
+                text: n.text,
+                trip: n.trip,
+            })
+            .collect())
+    }
+
+    /// Returns false if no car was ever connected.
+    pub fn add_note(&self, ts: f64, text: String) -> Result<bool, HistoryError> {
+        let mut store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(false);
+        };
+        store.add_note(car, ts, &text)?;
+        Ok(true)
+    }
+
+    pub fn delete_note(&self, note: i64) -> Result<(), HistoryError> {
+        Ok(self.store().delete_note(note)?)
     }
 
     /// Notes that a service was done. The distance can be left out if nobody remembers it.
@@ -549,24 +712,29 @@ fn last_car(store: &Store) -> rusqlite::Result<Option<i64>> {
     Ok(store.last_monitor_status()?.map(|(car, ..)| car))
 }
 
+fn level(level: store::Level) -> Level {
+    match level {
+        store::Level::Act => Level::Act,
+        store::Level::Watch => Level::Watch,
+        store::Level::NotTested => Level::NotTested,
+        store::Level::Ok => Level::Ok,
+    }
+}
+
 fn translate(findings: Vec<store::Finding>) -> Vec<Finding> {
-    let findings = findings.into_iter();
-    findings
-        .map(|f| Finding {
-            area: f.area,
-            level: match f.level {
-                store::Level::Act => Level::Act,
-                store::Level::Watch => Level::Watch,
-                store::Level::NotTested => Level::NotTested,
-                store::Level::Ok => Level::Ok,
-            },
-            title: f.title,
-            evidence: f.evidence,
-            causes: f.causes,
-            check_first: f.check_first,
-            code: f.code,
-        })
-        .collect()
+    findings.into_iter().map(translate_one).collect()
+}
+
+fn translate_one(f: store::Finding) -> Finding {
+    Finding {
+        area: f.area,
+        level: level(f.level),
+        title: f.title,
+        evidence: f.evidence,
+        causes: f.causes,
+        check_first: f.check_first,
+        code: f.code,
+    }
 }
 
 impl History {

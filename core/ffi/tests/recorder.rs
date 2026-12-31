@@ -234,6 +234,13 @@ fn after_a_drive_the_check_and_the_service_list_are_ready() {
     let list = history.maintenance(0.0).unwrap().unwrap();
     // The simulated car reports this.
     assert_eq!(list.odometer_km, Some(42_000.0));
+    let overview = history.overview(0.0).unwrap().unwrap();
+    assert_eq!((overview.level, overview.drives), (Level::Ok, 1));
+    let start = history.trips().unwrap()[0].start_ts;
+    assert!(history.add_note(start + 1.0, "rattle".to_string()).unwrap());
+    assert_eq!(history.notes().unwrap()[0].trip, Some(trip));
+    assert!(history.battery().unwrap().verdict.is_none());
+
     let oil = "Engine oil and filter".to_string();
     history
         .add_service(list.car, oil.clone(), 0.0, Some(20_000.0))

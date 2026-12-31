@@ -99,11 +99,13 @@ struct ScanView: View {
 struct ReportView: View {
     let scan: Int64
     @State private var findings: [Finding] = []
+    @State private var comparison: Comparison?
     @State private var problem: String?
 
     var body: some View {
         List {
             if let problem { Text(problem).foregroundStyle(.red) }
+            if let comparison { ComparisonSection(comparison: comparison) }
             ForEach([Level.act, .watch, .notTested, .ok], id: \.self) { level in
                 let some = findings.filter { $0.level == level }
                 if !some.isEmpty {
@@ -122,11 +124,44 @@ struct ReportView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             do {
-                findings = try History.open(database: Database.path).findings(scan: scan)
+                let history = try History.open(database: Database.path)
+                findings = try history.findings(scan: scan)
+                comparison = try history.compareScan(scan: scan)
             } catch {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+private struct ComparisonSection: View {
+    let comparison: Comparison
+
+    var body: some View {
+        Section("Since the scan of \(date(comparison.since))") {
+            if comparison.changes.isEmpty { Text("No findings were added, removed or changed.") }
+            ForEach(comparison.changes.indices, id: \.self) { i in
+                let (word, color) = label(comparison.changes[i].change)
+                LabeledContent(comparison.changes[i].finding.title) { Text(word).bold().foregroundStyle(color) }
+            }
+            ForEach(comparison.measures, id: \.name) { m in
+                LabeledContent(m.name, value: "\(text(m.before, m.unit)) before, \(text(m.now, m.unit)) now")
+            }
+        }
+    }
+
+    private func label(_ change: Change) -> (String, Color) {
+        switch change {
+        case .new: ("New", .red)
+        case .worse: ("Worse", .red)
+        case .better: ("Better", .green)
+        case .gone: ("Gone", .green)
+        case .notChecked: ("Not checked", .secondary)
+        }
+    }
+
+    private func text(_ value: Double, _ unit: String) -> String {
+        "\(number(value, digits: unit.isEmpty || unit == "bar" ? 0 : 1)) \(unit)".trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -137,7 +172,10 @@ struct FindingRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(finding.area).font(.caption).foregroundStyle(.secondary)
             Text(finding.title).font(.headline)
-            if let code = finding.code, let text = CodeText.all[code] { Text(text.title).font(.subheadline.bold()) }
+            if let code = finding.code, let text = CodeText.all[code] {
+                Text(text.title).font(.subheadline.bold())
+                Text("\(text.meaning) \(text.urgency.label).").font(.subheadline)
+            }
             if !finding.evidence.isEmpty { Text(finding.evidence).font(.subheadline) }
             if !finding.causes.isEmpty { Text(finding.causes).font(.subheadline).foregroundStyle(.secondary) }
             if !finding.checkFirst.isEmpty {

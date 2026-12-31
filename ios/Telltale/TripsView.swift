@@ -82,6 +82,7 @@ struct TripView: View {
 
     @State private var series: [Series] = []
     @State private var findings: [Finding] = []
+    @State private var notes: [Note] = []
     @State private var problem: String?
 
     /// Names as the Rust core stores them, with the title to show.
@@ -104,6 +105,9 @@ struct TripView: View {
                 Text("The car's own fuel signal looks too high. Do not rely on this number yet.")
             }
             if let problem { Text(problem).foregroundStyle(.red) }
+            if !notes.isEmpty {
+                Section("Notes") { ForEach(notes, id: \.id) { Text($0.text) } }
+            }
             if !findings.isEmpty {
                 Section("Check of this drive") {
                     ForEach(findings.indices, id: \.self) { i in
@@ -135,6 +139,7 @@ struct TripView: View {
             do {
                 let history = try History.open(database: Database.path)
                 if trip.endTs != nil { findings = try history.checkTrip(trip: trip.id) }
+                notes = try history.notes().filter { $0.trip == trip.id }
                 series = try signals.compactMap { signal, title in
                     let points = thin(try history.samples(trip: trip.id, signal: signal))
                     return points.isEmpty ? nil : Series(id: signal, title: title, points: points)
