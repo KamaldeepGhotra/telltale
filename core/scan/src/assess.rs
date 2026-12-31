@@ -1,0 +1,438 @@
+//! The rules that turn answers into findings. The limits are general guides for petrol engines, not
+//! figures from a car maker, so a finding always says "can" and never states a diagnosis as fact.
+
+use crate::collect::{Evidence, Live, Readings};
+use logger::store::{Finding, Level};
+use protocol::decode::{Outcome, self_test_name};
+use std::collections::BTreeSet;
+
+const WARM_C: f64 = 75.0;
+const HOT_C: f64 = 112.0;
+/// A thermostat that works has the engine warm by then, even in winter.
+const WARM_AFTER_S: f64 = 1200.0;
+const TRIM_WATCH_PCT: f64 = 10.0;
+const TRIM_ACT_PCT: f64 = 20.0;
+/// Modern cars lower the charging voltage on purpose to save fuel. Our Jetta went down to 13.1 V.
+const CHARGING_LOW_V: f64 = 12.8;
+const CHARGING_HIGH_V: f64 = 15.2;
+const ROUGH_IDLE_RPM: f64 = 50.0;
+const MISFIRES_WATCH: u16 = 20;
+/// Below this, the car has not had much time to find a fault again after codes were cleared.
+const RECENTLY_CLEARED_KM: f64 = 200.0;
+
+/// Most serious first.
+pub fn assess(e: &Evidence) -> Vec<Finding> {
+    let mut all = Vec::new();
+    codes(e, &mut all);
+    readiness(e, &mut all);
+    self_tests(e, &mut all);
+    misfires(e, &mut all);
+    live(e, &mut all);
+    all.sort_by_key(|f| f.level);
+    all
+}
+
+fn finding(
+    area: &str,
+    level: Level,
+    title: impl Into<String>,
+    evidence: impl Into<String>,
+) -> Finding {
+    Finding {
+        area: area.to_string(),
+        level,
+        title: title.into(),
+        evidence: evidence.into(),
+        causes: String::new(),
+        check_first: String::new(),
+        code: None,
+    }
+}
+
+fn codes(e: &Evidence, all: &mut Vec<Finding>) {
+    const AREA: &str = "Trouble codes";
+    let light = e.status.as_ref().is_some_and(|s| s.mil_on);
+    let mut seen = BTreeSet::new();
+    for (kind, level, list) in [
+        ("stored", Level::Act, &e.stored),
+        ("pending", Level::Watch, &e.pending),
+        ("permanent", Level::Watch, &e.permanent),
+    ] {
+        let Some(list) = list else {
+            let title = format!("The car did not answer the question about {kind} codes");
+            all.push(finding(AREA, Level::NotTested, title, ""));
+            continue;
+        };
+        // Two control units can report the same code, and a stored code is often permanent too.
+        for code in list {
+            if !seen.insert(code) {
+                continue;
+            }
+            let mut evidence = match kind {
+                "stored" => "The car has confirmed this fault.",
+                "pending" => "Seen once, not confirmed yet. It is stored if it happens again.",
+                _ => "Cleared with a tool, but the car has not yet proved that it is repaired.",
+            }
+            .to_string();
+            if let Some(frame) = e.freeze_frame.as_ref().filter(|f| f.code == *code) {
+                let values = frame.readings.iter();
+                let values: Vec<_> = values
+                    .map(|r| format!("{} {:.0} {}", r.signal, r.value, r.unit))
+                    .collect();
+                evidence += &format!(" When it was stored: {}.", values.join(", "));
+            }
+            let (causes, check) = code_advice(code);
+            all.push(Finding {
+                code: Some(code.clone()),
+                ..finding(AREA, level, format!("{code} ({kind})"), evidence).advise(causes, check)
+            });
+        }
+    }
+    if light && e.stored.as_ref().is_none_or(Vec::is_empty) {
+        let title = "The check-engine light is on, but no code was read";
+        all.push(finding(AREA, Level::Act, title, "").advise(
+            "The code can be in a control unit that this scan does not read.",
+            "Have it read with a tool made for this brand.",
+        ));
+    }
+    if seen.is_empty() && !light && e.stored.is_some() && e.pending.is_some() {
+        let note = "Only standard codes are read. The brand's own fault memory can hold more.";
+        all.push(finding(AREA, Level::Ok, "No standard trouble codes", note));
+    }
+}
+
+/// Advice for the families of codes where one first step nearly always makes sense.
+fn code_advice(code: &str) -> (&'static str, &'static str) {
+    let starts = |list: &[&str]| list.iter().any(|p| code.starts_with(p));
+    if starts(&["P030", "P031"]) {
+        (
+            "A worn spark plug, an ignition coil, an injector, an air leak or low compression can cause this.",
+            "Look at the plugs. Swap the coil with another cylinder and see if the misfire moves with it.",
+        )
+    } else if starts(&["P0171", "P0174"]) {
+        (
+            "Unmeasured air, low fuel pressure or a dirty air-flow sensor can cause this.",
+            "Look and listen for cracked hoses and leaks around the intake.",
+        )
+    } else if starts(&["P0172", "P0175"]) {
+        (
+            "A leaking injector, high fuel pressure or a wrong air-flow signal can cause this.",
+            "Check the air filter, and see if the oil smells of petrol.",
+        )
+    } else if starts(&["P042", "P043"]) {
+        (
+            "A worn catalyst, an exhaust leak or an oxygen sensor can cause this.",
+            "Rule out misfires and exhaust leaks before replacing the catalyst.",
+        )
+    } else if starts(&["P0128"]) {
+        (
+            "A thermostat that stays open or low coolant can cause this.",
+            "Check the coolant level with the engine cold.",
+        )
+    } else if starts(&["P044", "P045"]) {
+        (
+            "A loose or worn fuel cap, a vent valve or a cracked hose can cause this.",
+            "Check the fuel cap and its seal.",
+        )
+    } else if starts(&["P07", "P08", "P09"]) {
+        (
+            "Low or old transmission fluid, a solenoid or wiring can cause this.",
+            "Have the fluid level and condition checked before anything is replaced.",
+        )
+    } else {
+        (
+            "",
+            "Look up this code for the exact model and year before replacing any part.",
+        )
+    }
+}
+
+fn readiness(e: &Evidence, all: &mut Vec<Finding>) {
+    const AREA: &str = "Readiness";
+    if let Some(km) = e
+        .distance_since_cleared_km
+        .filter(|km| *km < RECENTLY_CLEARED_KM)
+    {
+        let title = "Codes were cleared recently";
+        let evidence = format!("{km:.0} km ago. A fault may not have come back yet.");
+        all.push(finding(AREA, Level::Watch, title, evidence).advise(
+            "A repair, a disconnected battery, or someone hiding a warning light can cause this.",
+            "Scan again after a week of normal driving.",
+        ));
+    }
+    all.push(match &e.status {
+        None => finding(AREA, Level::NotTested, "The car did not report its readiness", ""),
+        Some(s) if s.incomplete.is_empty() => {
+            finding(AREA, Level::Ok, "The car has finished all of its own checks", "")
+        }
+        Some(s) => {
+            let evidence = format!("Not finished: {}.", s.incomplete.join(", "));
+            finding(AREA, Level::NotTested, "Some of the car's own checks are not finished", evidence)
+                .advise("", "Drive normally for a few days, with a cold start and a steady highway stretch. Then scan again.")
+        }
+    });
+}
+
+fn self_tests(e: &Evidence, all: &mut Vec<Finding>) {
+    const AREA: &str = "Self-tests";
+    let Some(results) = &e.self_tests else {
+        let title = "This car does not offer its self-test results";
+        all.push(finding(AREA, Level::NotTested, title, ""));
+        return;
+    };
+    let count = |wanted| {
+        results
+            .iter()
+            .filter(|(_, r)| r.outcome() == wanted)
+            .count()
+    };
+    for (monitor, r) in results
+        .iter()
+        .filter(|(_, r)| r.outcome() == Outcome::Failed)
+    {
+        let title = format!("Self-test outside its limits: {}", self_test_name(*monitor));
+        // The numbers are raw, so they only make sense next to each other.
+        let evidence = format!(
+            "Test {monitor:02X}-{:02X} read {}. Allowed: {} to {} (raw values, scaling {:02X}).",
+            r.test, r.value, r.min, r.max, r.unit
+        );
+        all.push(finding(AREA, Level::Watch, title, evidence).advise(
+            "",
+            "The car may store a code for this soon. Scan again after a few drives to see if it stays.",
+        ));
+    }
+    let passed = count(Outcome::Passed);
+    if passed > 0 && count(Outcome::Failed) == 0 {
+        let title = "All finished self-tests are within the car's own limits";
+        all.push(finding(
+            AREA,
+            Level::Ok,
+            title,
+            format!("{passed} results."),
+        ));
+    }
+    let missing = count(Outcome::NotRun) + e.unread_self_tests;
+    if missing > 0 || passed + count(Outcome::Failed) == 0 {
+        let title = "Some self-tests have no result";
+        all.push(finding(
+            AREA,
+            Level::NotTested,
+            title,
+            format!("{missing} without a result."),
+        ));
+    }
+}
+
+fn misfires(e: &Evidence, all: &mut Vec<Finding>) {
+    const AREA: &str = "Misfires";
+    // A2 is cylinder 1. Result 0C with scaling 24 is the count for this or the last drive.
+    let counts: Vec<(u8, u16)> = e
+        .self_tests
+        .iter()
+        .flatten()
+        .filter(|(m, r)| (0xA2..=0xAD).contains(m) && r.test == 0x0C && r.unit == 0x24)
+        .map(|(m, r)| (m - 0xA1, r.value))
+        .collect();
+    let Some(worst) = counts.iter().max_by_key(|(_, n)| *n) else {
+        let title = "This car does not offer misfire counts";
+        all.push(finding(AREA, Level::NotTested, title, ""));
+        return;
+    };
+    let list: Vec<_> = counts
+        .iter()
+        .map(|(c, n)| format!("cylinder {c}: {n}"))
+        .collect();
+    let evidence = format!("This or the last drive: {}.", list.join(", "));
+    if worst.1 < MISFIRES_WATCH {
+        all.push(finding(AREA, Level::Ok, "Hardly any misfires", evidence));
+        return;
+    }
+    let others = counts.iter().filter(|c| c.0 != worst.0);
+    // One bad cylinder points to its own parts, several to something they share.
+    if others
+        .clone()
+        .all(|(_, n)| u32::from(*n) * 3 < u32::from(worst.1))
+    {
+        let title = format!("Cylinder {} misfires more than the others", worst.0);
+        let (causes, check) = code_advice("P0300");
+        all.push(finding(AREA, Level::Watch, title, evidence).advise(causes, check));
+    } else {
+        let title = "Several cylinders misfire";
+        all.push(finding(AREA, Level::Watch, title, evidence).advise(
+            "Something the cylinders share can cause this: old plugs, low fuel pressure or an air leak.",
+            "Find out when the spark plugs were last replaced.",
+        ));
+    }
+}
+
+fn live(e: &Evidence, all: &mut Vec<Finding>) {
+    let idle = match &e.idle {
+        Live::Done(readings) => readings,
+        Live::Skipped(why) => {
+            let title = "Fuel mixture, charging, cooling and idle were not checked";
+            let evidence = format!("Not possible because {why}.");
+            all.push(
+                finding("Live check", Level::NotTested, title, evidence)
+                    .advise("", "Scan again, parked, with the engine warm and running."),
+            );
+            return;
+        }
+    };
+    charging(idle, all);
+    let warm = cooling(e, idle, all);
+    if !warm {
+        let title = "Fuel mixture and idle were not judged";
+        let evidence = "The engine was cold, or its temperature is not known. A cold engine runs differently on purpose.";
+        all.push(
+            finding("Fuel mixture", Level::NotTested, title, evidence)
+                .advise("", "Drive for 15 minutes, then scan again."),
+        );
+        return;
+    }
+    steadiness(idle, all);
+    let raised = match &e.raised {
+        Live::Done(readings) => Some(readings),
+        Live::Skipped(why) => {
+            let evidence = format!("Not possible because {why}.");
+            let title = "No check at raised engine speed";
+            all.push(finding("Fuel mixture", Level::NotTested, title, evidence));
+            None
+        }
+    };
+    for (bank, short, long) in [
+        ("", "short-term fuel trim", "long-term fuel trim"),
+        (
+            " (bank 2)",
+            "short-term fuel trim, bank 2",
+            "long-term fuel trim, bank 2",
+        ),
+    ] {
+        let total = |r: &Readings| Some(median(r, short)? + median(r, long)?);
+        match total(idle) {
+            Some(at_idle) => mixture(bank, at_idle, raised.and_then(total), all),
+            None if bank.is_empty() => {
+                let title = "This car does not report its fuel trims";
+                all.push(finding("Fuel mixture", Level::NotTested, title, ""));
+            }
+            None => {}
+        }
+    }
+}
+
+/// Where the correction is needed says more than how large it is.
+fn mixture(bank: &str, idle: f64, raised: Option<f64>, all: &mut Vec<Finding>) {
+    const AREA: &str = "Fuel mixture";
+    let mut evidence = format!("Correction {idle:+.0} % at idle");
+    match raised {
+        Some(raised) => evidence += &format!(", {raised:+.0} % at 2500 rpm."),
+        None => evidence += ".",
+    }
+    let worst = raised.filter(|r| r.abs() > idle.abs()).unwrap_or(idle);
+    if worst.abs() <= TRIM_WATCH_PCT {
+        let title = format!("The fuel mixture needs little correction{bank}");
+        all.push(finding(AREA, Level::Ok, title, evidence));
+        return;
+    }
+    let level = if worst.abs() > TRIM_ACT_PCT {
+        Level::Act
+    } else {
+        Level::Watch
+    };
+    let (title, causes, check) = if worst < 0.0 {
+        let (causes, check) = code_advice("P0172");
+        ("The engine gets too much fuel", causes, check)
+    } else if raised.is_some_and(|r| r < idle / 2.0) {
+        (
+            "The engine runs lean at idle, but not at higher engine speed",
+            "An air leak in the intake typically looks like this: it matters less as the engine draws more air.",
+            "Look and listen for cracked hoses around the intake. A smoke test finds small leaks.",
+        )
+    } else if raised.is_some_and(|r| r > idle + 5.0) {
+        (
+            "The engine runs lean when it needs more fuel",
+            "A weak fuel pump, a clogged filter or a dirty air-flow sensor can cause this.",
+            "Have the fuel pressure measured.",
+        )
+    } else {
+        let (causes, check) = code_advice("P0171");
+        ("The engine runs lean", causes, check)
+    };
+    all.push(finding(AREA, level, format!("{title}{bank}"), evidence).advise(causes, check));
+}
+
+fn charging(idle: &Readings, all: &mut Vec<Finding>) {
+    const AREA: &str = "Charging";
+    let Some(volts) = median(idle, "control module voltage") else {
+        let title = "This car does not report its voltage";
+        all.push(finding(AREA, Level::NotTested, title, ""));
+        return;
+    };
+    let evidence = format!("{volts:.1} V with the engine idling.");
+    all.push(if volts < CHARGING_LOW_V {
+        finding(AREA, Level::Act, "The battery is probably not being charged", evidence).advise(
+            "A worn alternator, a loose belt or a bad connection can cause this.",
+            "Look at the belt and the battery terminals. Many shops test battery and alternator for free.",
+        )
+    } else if volts > CHARGING_HIGH_V {
+        finding(AREA, Level::Watch, "The charging voltage is high", evidence).advise(
+            "The voltage regulator can cause this. It wears out the battery.",
+            "Have the alternator tested.",
+        )
+    } else {
+        finding(AREA, Level::Ok, "The battery is being charged", evidence)
+    });
+}
+
+/// Returns whether the engine is warm enough to judge the rest.
+fn cooling(e: &Evidence, idle: &Readings, all: &mut Vec<Finding>) -> bool {
+    const AREA: &str = "Cooling";
+    let Some(coolant) = median(idle, "coolant temp") else {
+        let title = "This car does not report its coolant temperature";
+        all.push(finding(AREA, Level::NotTested, title, ""));
+        return false;
+    };
+    let evidence = format!("Coolant at {coolant:.0} °C.");
+    let cold = coolant < WARM_C;
+    if coolant > HOT_C {
+        all.push(
+            finding(AREA, Level::Act, "The engine is too hot", evidence).advise(
+                "Low coolant, a fan, the thermostat or the water pump can cause this.",
+                "Switch the engine off. Check the coolant level only after it has cooled down.",
+            ),
+        );
+    } else if cold && e.run_time_s.is_some_and(|s| s > WARM_AFTER_S) {
+        let (causes, check) = code_advice("P0128");
+        let title = "The engine warms up slowly";
+        let minutes = e.run_time_s.unwrap_or_default() / 60.0;
+        let evidence = format!("{evidence} It has been running for {minutes:.0} minutes.");
+        all.push(finding(AREA, Level::Watch, title, evidence).advise(causes, check));
+    } else if !cold {
+        let title = "The engine temperature is normal";
+        all.push(finding(AREA, Level::Ok, title, evidence));
+    }
+    !cold
+}
+
+fn steadiness(idle: &Readings, all: &mut Vec<Finding>) {
+    const AREA: &str = "Idle";
+    let speeds = &idle["engine speed"];
+    let mean = speeds.iter().sum::<f64>() / speeds.len() as f64;
+    let variance = speeds.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / speeds.len() as f64;
+    let spread = variance.sqrt();
+    let evidence = format!("{mean:.0} rpm, varying by about {spread:.0}.");
+    all.push(if spread > ROUGH_IDLE_RPM {
+        finding(AREA, Level::Watch, "The idle is unsteady", evidence).advise(
+            "Misfires, an air leak or a dirty throttle body can cause this. So can the air conditioning switching on and off.",
+            "Scan again with the air conditioning off.",
+        )
+    } else {
+        finding(AREA, Level::Ok, "The idle is steady", evidence)
+    });
+}
+
+/// The middle value, so that one odd reading changes nothing.
+fn median(readings: &Readings, signal: &str) -> Option<f64> {
+    let mut values = readings.get(signal)?.clone();
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied()
+}

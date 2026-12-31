@@ -1,0 +1,12 @@
+[package]
+name = "scan"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+logger = { path = "../logger" }
+protocol = { path = "../protocol" }
+transport = { path = "../transport" }
+
+[dev-dependencies]
+sim = { path = "../../sim" }

@@ -167,3 +167,32 @@ fn deleting_a_trip_removes_all_of_it_and_nothing_else() {
         assert_eq!(left, trips[1].to_string(), "{table}");
     }
 }
+
+#[test]
+fn reports_and_codes_belong_to_one_car() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("two-cars.sqlite");
+    let _ = std::fs::remove_file(&path);
+    let mut store = logger::store::Store::open(&path).unwrap();
+    let none = std::collections::BTreeSet::new();
+    // Made-up VINs. Position 10 is the year: M is 2021, E is 2014.
+    let jetta = store.add_vehicle("3VWTES100MM000000", "6", &none, 0.0);
+    let outlander = store.add_vehicle("JA4TESTA0EZ000000", "6", &none, 0.0);
+    let (jetta, outlander) = (jetta.unwrap(), outlander.unwrap());
+    let codes = Some(vec!["P0302".to_string()]);
+    let clean = Some(Default::default());
+    store
+        .save_health(outlander, 1.0, &codes, &None, &clean)
+        .unwrap();
+    store
+        .save_health(jetta, 2.0, &Some(vec![]), &None, &clean)
+        .unwrap();
+    assert_eq!(store.last_monitor_status().unwrap().unwrap().0, jetta);
+    assert!(store.open_codes(jetta).unwrap().is_empty());
+    assert_eq!(store.open_codes(outlander).unwrap().len(), 1);
+
+    store.add_scan(outlander, 1.0, &[]).unwrap();
+    store.add_scan(jetta, 2.0, &[]).unwrap();
+    let cars: Vec<_> = store.scans().unwrap().into_iter().map(|s| s.car).collect();
+    // Position 7 of the first VIN is a digit, so its year is not certain and is left out.
+    assert_eq!(cars, ["Volkswagen", "2014 Mitsubishi"]);
+}

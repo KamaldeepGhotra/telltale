@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use telltale::{DriveState, History, Recorder, finish_interrupted_trips};
+use telltale::{DriveState, History, Level, Recorder, ScanStep, Scanner, finish_interrupted_trips};
 
 fn new_file(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -165,4 +165,50 @@ fn a_trip_can_be_exported_and_deleted() {
 
     assert!(history.delete_trip(trip).unwrap());
     assert!(history.trips().unwrap().is_empty());
+}
+
+#[test]
+fn a_scan_ends_with_a_saved_report() {
+    let path = new_file("scan.sqlite");
+    let scanner = Scanner::start(path.clone());
+    let phone = {
+        let scanner = Arc::clone(&scanner);
+        thread::spawn(move || {
+            // Only the ignition is on, so there is nothing to measure and the scan is short.
+            let text = include_str!("../../../sim/scenarios/worn_car.toml");
+            let mut elm = Elm327::new(Vehicle::new(Scenario::parse(text).unwrap()));
+            while let Some(bytes) = scanner.next_outgoing() {
+                let line = String::from_utf8(bytes).unwrap();
+                scanner.feed(elm.handle(line.trim_end_matches('\r')).into_bytes());
+            }
+        })
+    };
+    phone.join().unwrap();
+    let begun = Instant::now();
+    while scanner.state().step != ScanStep::Ended {
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let state = scanner.state();
+    assert_eq!(state.problem, None);
+    let history = History::open(path).unwrap();
+    let findings = history.findings(state.report.unwrap()).unwrap();
+    assert_eq!(findings[0].code.as_deref(), Some("P0302"));
+    assert_eq!(findings[0].level, Level::Act);
+    assert_eq!(history.scans().unwrap().len(), 1);
+}
+
+#[test]
+fn a_scan_that_loses_the_adapter_says_why() {
+    let path = new_file("scan-lost.sqlite");
+    let scanner = Scanner::start(path.clone());
+    scanner.next_outgoing();
+    scanner.disconnected();
+    let begun = Instant::now();
+    while scanner.state().step != ScanStep::Ended {
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(scanner.state().problem.is_some() && scanner.state().report.is_none());
+    assert!(History::open(path).unwrap().scans().unwrap().is_empty());
 }

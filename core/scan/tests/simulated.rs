@@ -1,0 +1,161 @@
+//! Whole scans of simulated cars, on a virtual clock.
+
+use logger::Clock;
+use logger::store::{Finding, Level, Store};
+use protocol::session::Session;
+use scan::{Progress, scan_session};
+use sim::elm::Elm327;
+use sim::vehicle::{Scenario, Vehicle};
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use transport::{Transport, TransportError};
+
+const NORMAL: &str = include_str!("../../../sim/scenarios/normal_commute.toml");
+const WORN: &str = include_str!("../../../sim/scenarios/worn_car.toml");
+
+#[derive(Clone)]
+struct VirtualClock(Rc<Cell<f64>>);
+
+impl Clock for VirtualClock {
+    fn now(&self) -> f64 {
+        self.0.get()
+    }
+    fn sleep(&self, seconds: f64) {
+        self.0.set(self.0.get() + seconds);
+    }
+}
+
+struct SimulatedCar {
+    elm: Elm327,
+    clock: VirtualClock,
+    lost_at: f64,
+}
+
+impl Transport for SimulatedCar {
+    fn request(&mut self, line: &str) -> Result<String, TransportError> {
+        self.clock.sleep(0.08);
+        if self.clock.now() > self.lost_at {
+            return Err(TransportError::Closed);
+        }
+        self.elm.vehicle.advance_to(self.clock.now());
+        Ok(self.elm.handle(line).trim_end_matches('>').to_string())
+    }
+}
+
+struct Setup {
+    car: Session<SimulatedCar>,
+    clock: VirtualClock,
+    store: Store,
+}
+
+/// Connects `at` seconds after the ignition was switched on.
+fn setup(name: &str, scenario: &str, at: f64, lost_at: f64) -> Setup {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_file(&path);
+    let clock = VirtualClock(Rc::new(Cell::new(at)));
+    let car = SimulatedCar {
+        elm: Elm327::new(Vehicle::new(Scenario::parse(scenario).unwrap())),
+        clock: clock.clone(),
+        lost_at,
+    };
+    Setup {
+        car: Session::new(car),
+        clock,
+        store: Store::open(&path).unwrap(),
+    }
+}
+
+fn scan(name: &str, scenario: &str, at: f64) -> (Vec<Finding>, Vec<Progress>) {
+    let mut s = setup(name, scenario, at, f64::MAX);
+    let mut steps = Vec::new();
+    let stop = AtomicBool::new(false);
+    let id = scan_session(s.car, &mut s.store, &s.clock, &stop, |p| steps.push(p));
+    let findings = s.store.findings(id.unwrap().unwrap()).unwrap();
+    (findings, steps)
+}
+
+fn has(findings: &[Finding], level: Level, title: &str) -> bool {
+    findings
+        .iter()
+        .any(|f| f.level == level && f.title.contains(title))
+}
+
+#[test]
+fn finds_every_fault_of_the_worn_car() {
+    let (found, steps) = scan("worn.sqlite", WORN, 20.0);
+    for (level, title) in [
+        (Level::Act, "P0302 (stored)"),
+        (Level::Watch, "P0171 (pending)"),
+        (Level::Watch, "fuel vapour leak check"),
+        (Level::Watch, "Cylinder 2 misfires more"),
+        (Level::Act, "not being charged"),
+        (Level::Watch, "lean at idle, but not at higher"),
+        (Level::Ok, "The idle is steady"),
+        (Level::Ok, "temperature is normal"),
+    ] {
+        assert!(has(&found, level, title), "{title}: {found:#?}");
+    }
+    // The permanent copy of the stored code is not a second fault.
+    assert_eq!(
+        found.iter().filter(|f| f.title.contains("P0302")).count(),
+        1
+    );
+    let stored = found.iter().find(|f| f.title.contains("P0302")).unwrap();
+    assert_eq!(stored.code.as_deref(), Some("P0302"));
+    assert!(stored.evidence.contains("coolant temp"));
+    assert!(found.is_sorted_by_key(|f| f.level), "most serious first");
+    assert!(
+        steps
+            .iter()
+            .any(|s| matches!(s, Progress::HoldRevs { holding: true, .. }))
+    );
+}
+
+#[test]
+fn a_healthy_car_gets_no_warnings() {
+    // Cold and idling, ignition on only, driving, and warm at the last stop.
+    for (i, at) in [10.0, 0.0, 300.0, 1180.0].into_iter().enumerate() {
+        let (found, _) = scan(&format!("healthy{i}.sqlite"), NORMAL, at);
+        let worst = found.iter().map(|f| f.level).min().unwrap();
+        assert!(worst >= Level::NotTested, "at {at}: {found:#?}");
+        assert!(has(&found, Level::Ok, "No standard trouble codes"));
+    }
+}
+
+#[test]
+fn says_what_was_not_tested_and_why() {
+    let (cold, _) = scan("cold.sqlite", NORMAL, 10.0);
+    assert!(has(
+        &cold,
+        Level::NotTested,
+        "Fuel mixture and idle were not judged"
+    ));
+    let (moving, _) = scan("moving.sqlite", NORMAL, 300.0);
+    let skipped = moving.iter().find(|f| f.area == "Live check").unwrap();
+    assert_eq!(skipped.level, Level::NotTested);
+    assert!(skipped.evidence.contains("the car was moving"));
+}
+
+#[test]
+fn a_scan_that_lost_the_connection_is_not_saved() {
+    let mut s = setup("lost.sqlite", WORN, 20.0, 30.0);
+    let stop = AtomicBool::new(false);
+    assert!(scan_session(s.car, &mut s.store, &s.clock, &stop, |_| {}).is_err());
+    assert!(s.store.scans().unwrap().is_empty());
+}
+
+#[test]
+fn a_stopped_scan_is_not_saved() {
+    let mut s = setup("stopped.sqlite", WORN, 20.0, f64::MAX);
+    let stop = AtomicBool::new(false);
+    let on_progress = |p| {
+        if p == Progress::Idle {
+            stop.store(true, Ordering::Relaxed);
+        }
+    };
+    let result = scan_session(s.car, &mut s.store, &s.clock, &stop, on_progress);
+    assert_eq!(result.unwrap(), None);
+    assert!(s.store.scans().unwrap().is_empty());
+}

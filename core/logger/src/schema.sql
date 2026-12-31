@@ -62,3 +62,19 @@ CREATE TABLE IF NOT EXISTS monitor_status (
     dtc_count INTEGER NOT NULL,
     incomplete TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scans (
+    id INTEGER PRIMARY KEY,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    ts REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS findings (
+    id INTEGER PRIMARY KEY,
+    scan_id INTEGER NOT NULL REFERENCES scans(id),
+    area TEXT NOT NULL,
+    level TEXT NOT NULL,
+    title TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    causes TEXT NOT NULL,
+    check_first TEXT NOT NULL,
+    code TEXT
+);

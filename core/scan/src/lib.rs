@@ -1,0 +1,44 @@
+//! A one-time check of a parked car, for cars without any recorded history.
+//!
+//! `collect` asks the car, `assess` judges the answers. Keeping them apart means that every rule can
+//! be tested without a car.
+
+pub mod assess;
+pub mod collect;
+
+pub use assess::assess;
+pub use collect::{Evidence, Live, Progress, Readings, collect};
+
+use logger::store::Store;
+use logger::{Clock, LogError, identify};
+use protocol::session::Session;
+use std::sync::atomic::AtomicBool;
+use transport::Transport;
+
+/// Scans the car and saves the report. Returns its id, or `None` if it was stopped. A scan that was
+/// stopped or lost its connection is not saved, because half a scan could look like a clean one.
+pub fn scan_session<T: Transport, C: Clock>(
+    mut car: Session<T>,
+    store: &mut Store,
+    clock: &C,
+    stop: &AtomicBool,
+    on_progress: impl FnMut(Progress),
+) -> Result<Option<i64>, LogError> {
+    let (vehicle, supported) = identify(&mut car, store, clock)?;
+    let started = clock.now();
+    let Some(evidence) = collect(&mut car, &supported, clock, stop, on_progress)? else {
+        return Ok(None);
+    };
+    store.save_health(
+        vehicle,
+        started,
+        &evidence.stored,
+        &evidence.pending,
+        &evidence.status,
+    )?;
+    Ok(Some(store.add_scan(
+        vehicle,
+        started,
+        &assess(&evidence),
+    )?))
+}

@@ -11,6 +11,7 @@ crate-type = ["lib", "staticlib"]
 logger = { path = "../logger" }
 protocol = { path = "../protocol" }
 rusqlite = "0.44"
+scan = { path = "../scan" }
 transport = { path = "../transport" }
 uniffi = "0.33"
 

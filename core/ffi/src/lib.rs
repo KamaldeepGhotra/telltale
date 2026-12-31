@@ -4,11 +4,12 @@
 pub mod pump;
 
 use logger::rules::Rules;
-use logger::store::Store;
+use logger::store::{self, Store};
 use logger::trip::State;
 use logger::{Event, LogError, SystemClock, log_session};
 use protocol::session::{Error, Session};
 use pump::Pump;
+use scan::{Progress, scan_session};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -139,6 +140,119 @@ fn record(
     Ok(())
 }
 
+/// What a running scan is doing, for the screen.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum ScanStep {
+    Connecting,
+    Codes,
+    SelfTests {
+        done: u32,
+        total: u32,
+    },
+    Idle,
+    /// Ask for 2500 rpm. `holding` is true once the engine speed is right.
+    HoldRevs {
+        rpm: f64,
+        holding: bool,
+    },
+    /// The connection can be closed.
+    Ended,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ScanState {
+    pub step: ScanStep,
+    /// The saved report, once there is one.
+    pub report: Option<i64>,
+    /// Why there is no report, in words for the screen.
+    pub problem: Option<String>,
+}
+
+/// Checks a parked car once, on its own thread. Used like `Recorder`.
+#[derive(uniffi::Object)]
+pub struct Scanner {
+    pump: Pump,
+    state: Arc<Mutex<ScanState>>,
+    stop: Arc<AtomicBool>,
+}
+
+#[uniffi::export]
+impl Scanner {
+    /// Call this when the adapter is connected and ready for bytes.
+    #[uniffi::constructor]
+    pub fn start(database: String) -> Arc<Self> {
+        let state = ScanState {
+            step: ScanStep::Connecting,
+            report: None,
+            problem: None,
+        };
+        let scanner = Arc::new(Self {
+            pump: Pump::new(REPLY_LIMIT),
+            state: Arc::new(Mutex::new(state)),
+            stop: Arc::default(),
+        });
+        let (pump, state) = (scanner.pump.clone(), Arc::clone(&scanner.state));
+        let stop = Arc::clone(&scanner.stop);
+        thread::spawn(move || {
+            let result = scan(&database, &pump, &state, &stop);
+            pump.close();
+            let mut state = state.lock().expect("no thread panics here");
+            match result {
+                Ok(report) => state.report = report,
+                Err(e) => state.problem = Some(describe(&e)),
+            }
+            state.step = ScanStep::Ended;
+        });
+        scanner
+    }
+
+    /// Waits for bytes to send to the adapter. Returns nothing once the scan is over.
+    /// It blocks, so call it from a background thread.
+    pub fn next_outgoing(&self) -> Option<Vec<u8>> {
+        self.pump.next_outgoing()
+    }
+
+    pub fn feed(&self, bytes: Vec<u8>) {
+        self.pump.feed(&bytes);
+    }
+
+    /// Tells the scanner that the connection is gone.
+    pub fn disconnected(&self) {
+        self.pump.close();
+    }
+
+    /// Ends the scan without a report.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn state(&self) -> ScanState {
+        self.state.lock().expect("no thread panics here").clone()
+    }
+}
+
+fn scan(
+    database: &str,
+    pump: &Pump,
+    state: &Mutex<ScanState>,
+    stop: &AtomicBool,
+) -> Result<Option<i64>, LogError> {
+    // Opened like the history, so that this never touches trips.
+    let mut store = Store::open_alongside(Path::new(database))?;
+    let car = Session::new(pump.transport());
+    scan_session(car, &mut store, &SystemClock::default(), stop, |progress| {
+        state.lock().expect("no thread panics here").step = match progress {
+            Progress::Codes => ScanStep::Codes,
+            Progress::SelfTests { done, total } => ScanStep::SelfTests {
+                done: done as u32,
+                total: total as u32,
+            },
+            Progress::Idle => ScanStep::Idle,
+            Progress::HoldRevs { rpm, holding } => ScanStep::HoldRevs { rpm, holding },
+        };
+    })
+}
+
 fn describe(error: &LogError) -> String {
     match error {
         LogError::Car(Error::Transport(TransportError::Closed)) => {
@@ -208,6 +322,34 @@ pub struct Health {
     pub codes: Vec<Code>,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Scan {
+    pub id: i64,
+    pub ts: f64,
+    /// Such as "2021 Volkswagen". Never the VIN.
+    pub car: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum Level {
+    Act,
+    Watch,
+    NotTested,
+    Ok,
+}
+
+/// One line of a scan report. Empty texts mean that there is nothing to say.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Finding {
+    pub area: String,
+    pub level: Level,
+    pub title: String,
+    pub evidence: String,
+    pub causes: String,
+    pub check_first: String,
+    pub code: Option<String>,
+}
+
 /// Finishes trips that were cut off, for example when iOS ended the app. Call this when the app
 /// starts, before recording. Otherwise such a trip would keep saying that it is being recorded.
 #[uniffi::export]
@@ -264,13 +406,46 @@ impl History {
         Ok(self.store().delete_trip(trip)?)
     }
 
+    /// Newest first.
+    pub fn scans(&self) -> Result<Vec<Scan>, HistoryError> {
+        let scans = self.store().scans()?.into_iter();
+        Ok(scans
+            .map(|s| Scan {
+                id: s.id,
+                ts: s.ts,
+                car: s.car,
+            })
+            .collect())
+    }
+
+    /// The report of one scan, most serious first.
+    pub fn findings(&self, scan: i64) -> Result<Vec<Finding>, HistoryError> {
+        let findings = self.store().findings(scan)?.into_iter();
+        Ok(findings
+            .map(|f| Finding {
+                area: f.area,
+                level: match f.level {
+                    store::Level::Act => Level::Act,
+                    store::Level::Watch => Level::Watch,
+                    store::Level::NotTested => Level::NotTested,
+                    store::Level::Ok => Level::Ok,
+                },
+                title: f.title,
+                evidence: f.evidence,
+                causes: f.causes,
+                check_first: f.check_first,
+                code: f.code,
+            })
+            .collect())
+    }
+
     /// The last health check, or nothing if no car was ever connected.
     pub fn health(&self) -> Result<Option<Health>, HistoryError> {
         let store = self.store();
-        let Some((checked_ts, mil_on, incomplete)) = store.last_monitor_status()? else {
+        let Some((vehicle, checked_ts, mil_on, incomplete)) = store.last_monitor_status()? else {
             return Ok(None);
         };
-        let codes = store.open_codes()?.into_iter();
+        let codes = store.open_codes(vehicle)?.into_iter();
         Ok(Some(Health {
             checked_ts,
             mil_on,

@@ -15,6 +15,7 @@ path = "src/fast_forward.rs"
 logger = { path = "../logger" }
 sim = { path = "../../sim" }
 protocol = { path = "../protocol" }
+scan = { path = "../scan" }
 transport = { path = "../transport" }
 btleplug = "0.13"
 futures = { version = "0.3", default-features = false }

@@ -1,9 +1,11 @@
 //! Connects to an adapter, identifies the car and prints live values.
 //!
 //! Usage: obd-live [address | ble] [number of samples] [--record new-file] [--log file.sqlite]
+//!        obd-live [address | ble] --scan file.sqlite [--record new-file]
 //!
 //! Press Enter while it runs to read trouble codes and misfire counts again.
 //! With `--log` it saves the drive to a database instead of printing values.
+//! With `--scan` it checks a parked car once, saves the report and prints it.
 //! An address reaches the simulator. `ble` reaches the real adapter over Bluetooth.
 
 mod ble;
@@ -15,6 +17,7 @@ use logger::{Event, LogError, SystemClock, log_session};
 use protocol::decode::{self, SelfTestResult};
 use protocol::session::{CodeKind, Error, Session};
 use record::Recorder;
+use scan::{Progress, scan_session};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,8 +30,9 @@ use transport::{TcpTransport, Transport, TransportError};
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let options = take_file(&mut args, "--record")
-        .and_then(|record| Ok((record, take_file(&mut args, "--log")?)));
-    let (recording, database) = match options {
+        .and_then(|record| Ok((record, take_file(&mut args, "--log")?)))
+        .and_then(|(record, log)| Ok((record, log, take_file(&mut args, "--scan")?)));
+    let (recording, log_file, scan_file) = match options {
         Ok(files) => files,
         Err(message) => {
             eprintln!("{message}");
@@ -36,11 +40,9 @@ fn main() -> ExitCode {
         }
     };
     // Git ignores this ending. The database holds the real VIN, so it must never be published.
-    if database
-        .as_ref()
-        .is_some_and(|d| d.extension().is_none_or(|e| e != "sqlite"))
-    {
-        eprintln!("The --log file name must end in .sqlite");
+    let mut databases = log_file.iter().chain(&scan_file);
+    if databases.any(|d| d.extension().is_none_or(|e| e != "sqlite")) {
+        eprintln!("The --log or --scan file name must end in .sqlite");
         return ExitCode::FAILURE;
     }
     let mut args = args.into_iter();
@@ -60,7 +62,7 @@ fn main() -> ExitCode {
     };
     let result = connected
         .map_err(|e| LogError::Car(Error::Transport(e)))
-        .and_then(|t| start(t, samples, recording, database));
+        .and_then(|t| start(t, samples, recording, log_file, scan_file));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -87,7 +89,8 @@ fn start(
     mut transport: Box<dyn Transport>,
     samples: usize,
     recording: Option<PathBuf>,
-    database: Option<PathBuf>,
+    log_file: Option<PathBuf>,
+    scan_file: Option<PathBuf>,
 ) -> Result<(), LogError> {
     if let Some(path) = recording {
         let recorder = Recorder::create(transport, &path)
@@ -95,10 +98,55 @@ fn start(
         println!("Recording to {}", path.display());
         transport = Box::new(recorder);
     }
-    match database {
-        Some(path) => log(transport, &path),
-        None => Ok(run(transport, samples)?),
+    match (scan_file, log_file) {
+        (Some(path), _) => scan(transport, &path),
+        (None, Some(path)) => log(transport, &path),
+        (None, None) => Ok(run(transport, samples)?),
     }
+}
+
+/// Checks a parked car once and prints the report. It does not contain the VIN.
+fn scan(transport: Box<dyn Transport>, path: &Path) -> Result<(), LogError> {
+    let mut store = Store::open(path)?;
+    let mut last = String::new();
+    let id = scan_session(
+        Session::new(transport),
+        &mut store,
+        &SystemClock::default(),
+        &AtomicBool::new(false),
+        |step| {
+            let text = match step {
+                Progress::Codes => "Reading trouble codes".to_string(),
+                Progress::SelfTests { .. } => "Reading self-tests".to_string(),
+                Progress::Idle => "Measuring at idle. Leave the accelerator alone.".to_string(),
+                Progress::HoldRevs { holding: false, .. } => {
+                    "In park, hold the engine at 2500 rpm".to_string()
+                }
+                Progress::HoldRevs { holding: true, .. } => "Good, keep holding".to_string(),
+            };
+            if text != last {
+                println!("{text}");
+                last = text;
+            }
+        },
+    )?;
+    for f in id
+        .map(|id| store.findings(id))
+        .transpose()?
+        .unwrap_or_default()
+    {
+        println!("\n[{}] {}: {}", f.level.name(), f.area, f.title);
+        for (label, text) in [
+            ("", &f.evidence),
+            ("Possible causes: ", &f.causes),
+            ("Check first: ", &f.check_first),
+        ] {
+            if !text.is_empty() {
+                println!("    {label}{text}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Saves one drive to the database. Ends by itself after switch-off.

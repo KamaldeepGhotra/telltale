@@ -87,6 +87,22 @@ impl From<rusqlite::Error> for LogError {
     }
 }
 
+/// Sets up the adapter, then finds the car in the database or adds it. Returns its id and PIDs.
+pub fn identify<T: Transport, C: Clock>(
+    car: &mut Session<T>,
+    store: &mut Store,
+    clock: &C,
+) -> Result<(i64, BTreeSet<u8>), LogError> {
+    let info = car.initialize()?;
+    let vin = car.vin()?;
+    if let Some(known) = store.vehicle(&vin)? {
+        return Ok(known);
+    }
+    let pids = car.supported_pids()?;
+    let id = store.add_vehicle(&vin, &info.protocol, &pids, clock.now())?;
+    Ok((id, pids))
+}
+
 /// Logs until the car is switched off or `stop` becomes true, then disconnects by dropping the session.
 /// Returns the trip's id, or `None` if the engine never ran. If the connection breaks, the trip is
 /// still finished with what was received.
@@ -98,16 +114,7 @@ pub fn log_session<T: Transport, C: Clock>(
     stop: &AtomicBool,
     on_event: impl FnMut(Event),
 ) -> Result<Option<i64>, LogError> {
-    let info = car.initialize()?;
-    let vin = car.vin()?;
-    let (vehicle, supported) = match store.vehicle(&vin)? {
-        Some(known) => known,
-        None => {
-            let pids = car.supported_pids()?;
-            let id = store.add_vehicle(&vin, &info.protocol, &pids, clock.now())?;
-            (id, pids)
-        }
-    };
+    let (vehicle, supported) = identify(&mut car, store, clock)?;
     let mut drive = Drive {
         car,
         store,
@@ -157,7 +164,7 @@ struct Drive<'a, T: Transport, C, F> {
 }
 
 /// A question the car did not answer is not a failure. A lost connection is.
-fn answered<V>(answer: Result<V, Error>) -> Result<Option<V>, LogError> {
+pub fn answered<V>(answer: Result<V, Error>) -> Result<Option<V>, LogError> {
     match answer {
         Ok(value) => Ok(Some(value)),
         Err(Error::Reply(_) | Error::Unexpected { .. }) => Ok(None),
@@ -213,16 +220,11 @@ impl<T: Transport, C: Clock, F: FnMut(Event)> Drive<'_, T, C, F> {
     }
 
     fn check_health(&mut self) -> Result<(), LogError> {
-        for kind in [CodeKind::Stored, CodeKind::Pending] {
-            if let Some(codes) = answered(self.car.trouble_codes(kind))? {
-                self.store
-                    .update_codes(self.vehicle, self.clock.now(), kind, &codes)?;
-            }
-        }
-        if let Some(status) = answered(self.car.monitor_status())? {
-            self.store
-                .add_monitor_status(self.vehicle, self.clock.now(), &status)?;
-        }
+        let stored = answered(self.car.trouble_codes(CodeKind::Stored))?;
+        let pending = answered(self.car.trouble_codes(CodeKind::Pending))?;
+        let status = answered(self.car.monitor_status())?;
+        self.store
+            .save_health(self.vehicle, self.clock.now(), &stored, &pending, &status)?;
         Ok(())
     }
 

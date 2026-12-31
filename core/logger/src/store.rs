@@ -47,6 +47,84 @@ pub struct Start {
     pub dip_captured: bool,
 }
 
+/// Ordered from most to least serious.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Act,
+    Watch,
+    NotTested,
+    Ok,
+}
+
+impl Level {
+    const NAMES: [(Self, &str); 4] = [
+        (Self::Act, "act"),
+        (Self::Watch, "watch"),
+        (Self::NotTested, "not tested"),
+        (Self::Ok, "ok"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize].1
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        let found = Self::NAMES.iter().find(|(_, n)| *n == name);
+        found.map(|(level, _)| *level)
+    }
+}
+
+/// One line of a scan report. Empty texts mean that there is nothing to say.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Finding {
+    pub area: String,
+    pub level: Level,
+    pub title: String,
+    pub evidence: String,
+    pub causes: String,
+    pub check_first: String,
+    /// The trouble code this is about, so that the app can add its description.
+    pub code: Option<String>,
+}
+
+impl Finding {
+    pub fn advise(self, causes: &str, check_first: &str) -> Self {
+        Self {
+            causes: causes.to_string(),
+            check_first: check_first.to_string(),
+            ..self
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scan {
+    pub id: i64,
+    pub ts: f64,
+    /// Such as "2021 Volkswagen".
+    pub car: String,
+}
+
+/// Brand and model year, read from the VIN. The VIN itself is not shown.
+fn car_name(vin: &str) -> String {
+    let brand = match vin.get(..2).unwrap_or_default() {
+        "WV" | "3V" | "1V" => "Volkswagen",
+        "KM" | "5N" | "2H" => "Hyundai",
+        "JA" | "4A" => "Mitsubishi",
+        _ => "Car",
+    };
+    // North American rule: position 10 is the year. A letter in position 7 means 2010 or later.
+    let vin = vin.as_bytes();
+    let year = b"ABCDEFGHJKLMNPRSTVWXY123456789"
+        .iter()
+        .position(|c| Some(c) == vin.get(9))
+        .filter(|_| vin.get(6).is_some_and(u8::is_ascii_alphabetic));
+    match year {
+        Some(years) => format!("{} {brand}", 2010 + years),
+        None => brand.to_string(),
+    }
+}
+
 impl Store {
     /// Opens or creates the file. A trip left open by a crash is finished from its saved samples.
     pub fn open(path: &Path) -> Result<Self> {
@@ -199,20 +277,20 @@ impl Store {
             .collect()
     }
 
-    /// Code, kind and time first seen of every code that has not disappeared.
-    pub fn open_codes(&self) -> Result<Vec<(String, String, f64)>> {
+    /// Code, kind and time first seen of every code of this car that has not disappeared.
+    pub fn open_codes(&self, vehicle: i64) -> Result<Vec<(String, String, f64)>> {
         self.db
             .prepare(
-                "SELECT code, kind, ts FROM dtc_events WHERE cleared_ts IS NULL ORDER BY ts DESC",
+                "SELECT code, kind, ts FROM dtc_events WHERE vehicle_id = ?1 AND cleared_ts IS NULL ORDER BY ts DESC",
             )?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([vehicle], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
             .collect()
     }
 
-    /// Time, check-engine light and unfinished self-tests from the latest check.
-    pub fn last_monitor_status(&self) -> Result<Option<(f64, bool, String)>> {
-        let sql = "SELECT ts, mil_on, incomplete FROM monitor_status ORDER BY ts DESC LIMIT 1";
-        let row = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?, row.get(2)?));
+    /// Car, time, check-engine light and unfinished self-tests from the latest check of any car.
+    pub fn last_monitor_status(&self) -> Result<Option<(i64, f64, bool, String)>> {
+        let sql = "SELECT vehicle_id, ts, mil_on, incomplete FROM monitor_status ORDER BY ts DESC LIMIT 1";
+        let row = |row: &rusqlite::Row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
         self.db.query_row(sql, [], row).optional()
     }
 
@@ -288,6 +366,84 @@ impl Store {
         }
         all.commit()?;
         Ok(new)
+    }
+
+    /// Saves what a health check found. `None` means no answer, so what was known stays.
+    pub fn save_health(
+        &mut self,
+        vehicle: i64,
+        ts: f64,
+        stored: &Option<Vec<String>>,
+        pending: &Option<Vec<String>>,
+        status: &Option<MonitorStatus>,
+    ) -> Result<()> {
+        for (kind, codes) in [(CodeKind::Stored, stored), (CodeKind::Pending, pending)] {
+            if let Some(codes) = codes {
+                self.update_codes(vehicle, ts, kind, codes)?;
+            }
+        }
+        if let Some(status) = status {
+            self.add_monitor_status(vehicle, ts, status)?;
+        }
+        Ok(())
+    }
+
+    /// Saves a whole report, or nothing if something fails.
+    pub fn add_scan(&mut self, vehicle: i64, ts: f64, findings: &[Finding]) -> Result<i64> {
+        let all = self.db.transaction()?;
+        all.execute(
+            "INSERT INTO scans (vehicle_id, ts) VALUES (?1, ?2)",
+            params![vehicle, ts],
+        )?;
+        let scan = all.last_insert_rowid();
+        for f in findings {
+            all.execute(
+                "INSERT INTO findings (scan_id, area, level, title, evidence, causes, check_first, code)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![scan, f.area, f.level.name(), f.title, f.evidence, f.causes, f.check_first, f.code],
+            )?;
+        }
+        all.commit()?;
+        Ok(scan)
+    }
+
+    /// Newest first.
+    pub fn scans(&self) -> Result<Vec<Scan>> {
+        self.db
+            .prepare(
+                "SELECT scans.id, ts, vin FROM scans JOIN vehicles ON vehicles.id = vehicle_id
+                 ORDER BY ts DESC",
+            )?
+            .query_map([], |row| {
+                Ok(Scan {
+                    id: row.get(0)?,
+                    ts: row.get(1)?,
+                    car: car_name(&row.get::<_, String>(2)?),
+                })
+            })?
+            .collect()
+    }
+
+    /// The report of one scan, most serious first.
+    pub fn findings(&self, scan: i64) -> Result<Vec<Finding>> {
+        self.db
+            .prepare(
+                "SELECT area, level, title, evidence, causes, check_first, code FROM findings
+                 WHERE scan_id = ?1 ORDER BY id",
+            )?
+            .query_map([scan], |row| {
+                Ok(Finding {
+                    area: row.get(0)?,
+                    // An unknown level must not look like a good result.
+                    level: Level::parse(&row.get::<_, String>(1)?).unwrap_or(Level::NotTested),
+                    title: row.get(2)?,
+                    evidence: row.get(3)?,
+                    causes: row.get(4)?,
+                    check_first: row.get(5)?,
+                    code: row.get(6)?,
+                })
+            })?
+            .collect()
     }
 
     pub fn add_monitor_status(
