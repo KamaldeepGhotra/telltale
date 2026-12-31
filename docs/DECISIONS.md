@@ -43,6 +43,10 @@
 | 2026-12-31 | Service intervals from [Volkswagen's 2022 US schedule](https://static.nhtsa.gov/odi/tsbs/2021/MC-10190515-0001.pdf), changeable in the app | It names the Jetta. The cabin filter is set to 20,000 miles, as in the [2021 Jetta parts list](https://static.nhtsa.gov/odi/tsbs/2021/MC-10198225-0001.pdf), and not to the 40,000 of 2022. Other markets differ. Tire rotation is not in that schedule |
 | 2026-12-31 | Allow the flow-control settings that ABS and airbag need, with fixed values only | A long answer comes in parts, and the adapter must ask for the rest. The settings are gone after a reset |
 | 2026-12-31 | A service without a record stays blank and never shows as due | Owners often do not know what was done. A guess would look like a fact |
+| 2026-12-31 | Compare a scan only with the one before it, and say "not checked" if this scan could not look | A fault that was not looked for is not repaired |
+| 2026-12-31 | The summary counts a finding from a drive if it was on the latest one or on two of the last five | One odd drive can be chance |
+| 2026-12-31 | Compare the battery's starting dip only with starts within 5 °C, from 10 starts on | Cold always deepens the dip. Without this, every winter would look like a dying battery |
+| 2026-12-31 | Service reminders are notifications planned on the phone | No server is needed. The date for distance comes from the odometer readings of the last three months |
 
 ## Open
 

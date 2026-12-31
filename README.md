@@ -49,7 +49,8 @@ limits. Then it measures at idle and at 2500 rpm. Fixed rules turn this into fin
 possible causes and what to check first. Whatever could not be tested is listed as not tested.
 
 Every recorded drive is checked in the same way: temperature, charging, fuel mixture, fuel pressure, turbo and gaps
-in the recording. A service list uses the car's own odometer to show what is due.
+in the recording. A service list uses the car's own odometer to show what is due
+and can send reminders. The Health screen sums everything up, and each scan is compared with the one before.
 
 More in [DECISIONS.md](docs/DECISIONS.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [SUPPORTED_PIDS.md](docs/SUPPORTED_PIDS.md).
