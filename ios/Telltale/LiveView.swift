@@ -3,6 +3,8 @@ import SwiftUI
 /// Large numbers and one button, so that a glance is enough.
 struct LiveView: View {
     let drive: Drive
+    /// The adapter takes one connection at a time.
+    let scanning: Bool
 
     var body: some View {
         VStack(spacing: 20) {
@@ -60,8 +62,9 @@ struct LiveView: View {
             Button { drive.start(over: BluetoothLink()) } label: { Text("Connect").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.extraLarge)
+                .disabled(scanning)
             #if DEBUG
-            Button("Use simulator") { drive.start(over: SimulatorLink()) }
+            Button("Use simulator") { drive.start(over: SimulatorLink()) }.disabled(scanning)
             #endif
         }
     }

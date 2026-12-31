@@ -81,6 +81,33 @@ final class TelltaleTests: XCTestCase {
         XCTAssertEqual(try History.open(database: database).trips().count, 1)
     }
 
+    func testAScanEndsWithAReport() async throws {
+        let link = FakeLink()
+        // Ignition on, engine off: nothing to measure, so the scan is short.
+        link.reply = { [unowned self] line in line == "010C" ? "410C0000" : self.car(line) }
+        let scan = CarScan(database: database)
+        scan.start(over: link)
+        try await wait("ended") { !scan.active }
+        XCTAssertNil(scan.problem)
+        XCTAssertTrue(link.closed)
+        XCTAssertFalse(link.sent.contains("04"), "a scan must never clear codes")
+        let report = try XCTUnwrap(scan.report)
+        let findings = try History.open(database: database).findings(scan: report)
+        XCTAssertTrue(findings.contains { $0.code == "P0301" && $0.level == .watch })
+        XCTAssertTrue(findings.contains { $0.area == "Live check" && $0.level == .notTested })
+    }
+
+    func testAScanThatLosesTheAdapterSavesNothing() async throws {
+        let link = FakeLink()
+        link.reply = { [unowned self] line in line == "07" ? nil : self.car(line) }
+        let scan = CarScan(database: database)
+        scan.start(over: link)
+        try await wait("ended") { !scan.active }
+        XCTAssertEqual(scan.problem, "lost")
+        XCTAssertNil(scan.report)
+        XCTAssertTrue(try History.open(database: database).scans().isEmpty)
+    }
+
     func testStoppingBeforeTheAdapterIsFoundEndsCleanly() {
         final class Silent: AdapterLink {
             var onReady: () -> Void = {}

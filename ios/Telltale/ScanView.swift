@@ -1,0 +1,177 @@
+import SwiftUI
+
+/// Checks a parked car once and lists earlier reports.
+struct ScanView: View {
+    let scan: CarScan
+    /// The adapter takes one connection at a time.
+    let recording: Bool
+
+    @State private var scans: [Scan] = []
+    @State private var path: [Int64] = []
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                Section {
+                    if scan.active { progress } else { start }
+                } footer: {
+                    if !scan.active {
+                        Text("Park, put the car in park, and leave the engine running. A warm engine gives the most complete result. The scan only reads. It never clears codes or changes anything.")
+                    }
+                }
+                if let problem = scan.problem ?? problem {
+                    Text(problem).foregroundStyle(.red)
+                }
+                if !scans.isEmpty {
+                    Section("Reports") {
+                        ForEach(scans, id: \.id) { scan in
+                            NavigationLink(value: scan.id) {
+                                LabeledContent(scan.car, value: date(scan.ts))
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Scan")
+            .navigationDestination(for: Int64.self) { ReportView(scan: $0) }
+            .onAppear(perform: load)
+            .onChange(of: scan.report) { _, report in
+                load()
+                if let report { path = [report] }
+            }
+        }
+    }
+
+    @ViewBuilder private var start: some View {
+        Button { scan.start(over: BluetoothLink()) } label: {
+            Text("Scan this car").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.extraLarge)
+        .disabled(recording)
+        if recording { Text("Stop the recording on the Live screen first.").foregroundStyle(.secondary) }
+        #if DEBUG
+        Button("Use simulator") { scan.start(over: SimulatorLink()) }.disabled(recording)
+        #endif
+    }
+
+    @ViewBuilder private var progress: some View {
+        VStack(spacing: 12) {
+            switch scan.step {
+            case .connecting: step("Connecting")
+            case .codes: step("Reading trouble codes")
+            case let .selfTests(done, total): step("Reading self-tests, \(done) of \(total)")
+            case .idle: step("Measuring at idle", "Leave the accelerator alone.")
+            case let .holdRevs(rpm, holding):
+                step(holding ? "Good. Keep holding." : "Hold the engine at 2500 rpm", "Stay in park, with your foot on the brake.")
+                Text("\(number(rpm)) rpm")
+                    .font(.system(size: 60, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(holding ? .green : .primary)
+            case .ended: step("Saving")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical)
+        Button("Stop", role: .cancel) { scan.stop() }.frame(maxWidth: .infinity)
+    }
+
+    private func step(_ title: String, _ detail: String = "") -> some View {
+        VStack(spacing: 8) {
+            ProgressView()
+            Text(title).font(.title3.bold()).multilineTextAlignment(.center)
+            if !detail.isEmpty { Text(detail).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func load() {
+        do {
+            scans = try History.open(database: Database.path).scans()
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+struct ReportView: View {
+    let scan: Int64
+    @State private var findings: [Finding] = []
+    @State private var problem: String?
+
+    var body: some View {
+        List {
+            if let problem { Text(problem).foregroundStyle(.red) }
+            ForEach([Level.act, .watch, .notTested, .ok], id: \.self) { level in
+                let some = findings.filter { $0.level == level }
+                if !some.isEmpty {
+                    Section {
+                        ForEach(some.indices, id: \.self) { FindingRow(finding: some[$0]) }
+                    } header: {
+                        Label(level.title, systemImage: level.symbol).foregroundStyle(level.color)
+                    }
+                }
+            }
+            Section {} footer: {
+                Text("This report lists possible causes, not a diagnosis. It cannot see worn brakes, leaks, noises or the brand's own fault memory, and it does not replace a mechanic.")
+            }
+        }
+        .navigationTitle("Report")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            do {
+                findings = try History.open(database: Database.path).findings(scan: scan)
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct FindingRow: View {
+    let finding: Finding
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(finding.area).font(.caption).foregroundStyle(.secondary)
+            Text(finding.title).font(.headline)
+            if let code = finding.code, let text = CodeText.all[code] { Text(text.title).font(.subheadline.bold()) }
+            if !finding.evidence.isEmpty { Text(finding.evidence).font(.subheadline) }
+            if !finding.causes.isEmpty { Text(finding.causes).font(.subheadline).foregroundStyle(.secondary) }
+            if !finding.checkFirst.isEmpty {
+                Label(finding.checkFirst, systemImage: "wrench.and.screwdriver").font(.subheadline)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private extension Level {
+    var title: String {
+        switch self {
+        case .act: "Needs attention"
+        case .watch: "Keep an eye on"
+        case .notTested: "Not tested"
+        case .ok: "Looks good"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .act: "exclamationmark.triangle.fill"
+        case .watch: "eye"
+        case .notTested: "questionmark.circle"
+        case .ok: "checkmark.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .act: .red
+        case .watch: .orange
+        case .notTested: .secondary
+        case .ok: .green
+        }
+    }
+}
