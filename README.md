@@ -3,8 +3,9 @@
 Telltale reads a 2021 VW Jetta through a Bluetooth OBD-II adapter and records every drive on the phone. The
 goal is to learn what is normal for this one car and to notice changes before a warning light comes on.
 
-It is a work in progress. Recording works in the simulator and on a recorded real drive. Learning the car's
-normal behaviour is the next step.
+It also scans a parked car once and reports what looks wrong, without needing any history.
+
+It is a work in progress. The app has recorded a real drive. The scan has only run against the simulator so far.
 
 | Live | A trip |
 |---|---|
@@ -41,6 +42,12 @@ normal behaviour is the next step.
 - **The car's own fuel rate looks about twice too high.** Totals are marked as unverified, and a second signal
   is now recorded to check it.
 
+## The scan
+
+It reads trouble codes, the engine values saved with them, and the car's own self-test results with their
+limits. Then it measures at idle and at 2500 rpm. Fixed rules turn this into findings, each with its evidence,
+possible causes and what to check first. Whatever could not be tested is listed as not tested.
+
 More in [DECISIONS.md](docs/DECISIONS.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [SUPPORTED_PIDS.md](docs/SUPPORTED_PIDS.md).
 
@@ -55,6 +62,10 @@ cargo test --workspace
 cargo run -p sim -- ../sim/scenarios/normal_commute.toml 60
 # In another: watch it live
 cargo run -p cli --bin obd-live
+
+# Or scan a simulated car with several faults
+cargo run -p sim -- ../sim/scenarios/worn_car.toml
+cargo run -p cli --bin obd-live -- --scan report.sqlite
 
 # Or fill a database with 30 days of driving
 cargo run -p cli --bin fast-forward -- 30 month.sqlite
@@ -72,5 +83,6 @@ open ios/Telltale.xcodeproj
 
 - Every decoder, and every forbidden command.
 - The whole logger against the simulator, and against a recorded 26-minute real drive.
+- Every scan rule, and whole scans: the worn car gets each expected finding, the healthy one no warnings.
 - 200,000 randomly damaged replies, none of which may crash the parser.
 - The app with a fake adapter: a normal drive, a lost connection and an early stop.

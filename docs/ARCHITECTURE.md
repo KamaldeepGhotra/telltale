@@ -25,6 +25,7 @@ Everything runs on the phone, and the app only ever reads from the car.
 | `transport` | Defines "send a line, receive text until `>`" | Know what a command means |
 | `protocol` | ELM327 setup, allowlist, request building, decoding | Store anything |
 | `logger` | Trip lifecycle, sampling rules, SQLite writes | Judge the data |
+| `scan` | One-time check: asks the car, then judges the answers with fixed rules | Know a car's history |
 | `features` | Turn samples into per-trip and per-start numbers | Decide what is abnormal |
 | `baseline` | Learn normal for this car and say if it can be trusted | Write user-facing text |
 | `insights` | Find anomalies and trends, rank them, attach evidence | Claim a diagnosis |

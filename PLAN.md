@@ -140,12 +140,13 @@ Name is a placeholder; Kamaldeep may rename the project.
 Implement a single function, e.g. `fn is_allowed(cmd: &str) -> bool`, that **every** outgoing command passes through. Anything not matched is rejected with an error and logged.
 
 Allowed:
+- Mode `02` with any PID, frame `00` only (freeze frame: engine values saved with a trouble code).
 - Mode `01` with any PID, Mode `03`, Mode `07`, Mode `09`, Mode `06` (and optionally Mode `0A`, permanent codes — read-only).
 - AT commands from this exact set: `ATZ ATWS ATE0 ATE1 ATL0 ATL1 ATS0 ATS1 ATH0 ATH1 ATTP0–ATTPC ATAT0–ATAT2 ATST* ATRV ATI AT@1 ATDP ATDPN ATCAF0 ATCAF1`. **Do not** allow `ATMA` (monitor all) — not useful behind the gateway.
 
 Explicitly forbidden (must be rejected, with a unit test for each):
 - Mode `04` (clear codes), Mode `08` (control on-board system), any UDS/KWP service that writes, resets or unlocks (e.g. `10`, `11`, `14`, `27`, `2E`, `2F`, `31`, `34`–`37`, `3B`).
-- `ATPP*` (programmable parameters) and `ATSP*` (set protocol) — both write to the adapter's permanent memory. `ATSH`/`ATCRA` header changes are **not** needed and should be rejected unless Kamaldeep approves a stretch goal.
+- `ATPP*` (programmable parameters) and `ATSP*` (set protocol) — both write to the adapter's permanent memory. `ATSH`/`ATCRA` header changes are **not** needed and should be rejected. Exception, approved 2026-12-31 and not built yet: a fixed list of VW modules together with the read-only request `19 02`, to read VW fault memory.
 
 ### 5.4 PID decoders (A, B = data bytes after `41 xx`)
 | PID | Signal | Formula | Unit |
@@ -346,6 +347,13 @@ See §14. ✅ Real car connection works from a laptop or phone test path; suppor
 - UniFFI bindings, xcframework build, SwiftUI app with TCP (sim) and BLE (car) transports, Live + Trips + Health screens.
 - ✅ The app logs a real drive in the Jetta and shows it afterward. Codes display with explanations.
 
+### Phase 4b — Diagnostic scan (moved ahead of Phase 5 on 2026-12-31)
+A one-time check for any car, with no history needed. Jetta first, then other petrol cars.
+- Codes, freeze frame, readiness, self-test results against their limits, and a short live check at idle and at 2500 rpm.
+- Fixed rules turn this into findings with evidence, possible causes and what to check first. Anything not tested is listed.
+- Afterwards: VW fault memory (engine, then transmission, ABS, airbag), read-only.
+- ✅ The simulated worn car gets every expected finding, a healthy one gets no warnings, and a scan of the real Jetta makes sense.
+
 ### Phase 5 — Baseline + insights
 - Features, baseline trust check, anomaly scoring, trends, battery model, trip clustering, insight ranking, Insights screen with evidence charts.
 - All fault scenarios in §6.
@@ -356,7 +364,6 @@ See §14. ✅ Real car connection works from a laptop or phone test path; suppor
 - ✅ A recruiter can understand what it does and why the design is good in two minutes.
 
 ### Stretch goals (only after Phase 6, ask first)
-- Mode 06 parsing for the baseline check.
 - VW-specific data via manufacturer diagnostic identifiers (read-only DIDs only, with an extended allowlist reviewed by Kamaldeep).
 - Bluetooth background logging.
 - Natural-language Q&A over insights (a small custom intent model — not an external LLM).

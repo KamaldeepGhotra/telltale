@@ -26,6 +26,13 @@
 | 2026-12-29 | No route map in the first version | It needs location access and is not needed to log a drive |
 | 2026-12-29 | App name Telltale, metric units | Chosen for the first version |
 | 2026-12-29 | Store each signal's name once and keep samples in reading order | 30 simulated days (60 trips) take 16 MB instead of 51 MB, with the same content |
+| 2026-12-31 | Build a diagnostic scan before the baseline and trends | A car without history can be scanned on the first day |
+| 2026-12-31 | Allow Mode `02`, frame `00` only | It reads the engine values saved with a code. It changes nothing |
+| 2026-12-31 | Fixed rules judge a scan, in the Rust core | Every finding can be traced to a rule and tested. Nothing leaves the phone |
+| 2026-12-31 | A question without an answer is reported as "not tested" | Silence must never look like a good result |
+| 2026-12-31 | Do not save a scan that was stopped or lost its connection | Half a scan could look like a clean one |
+| 2026-12-31 | Judge fuel mixture and idle only with a warm engine | A cold engine runs differently on purpose |
+| 2026-12-31 | Name cars by brand and year from the VIN, never by the VIN | Enough to tell cars apart, and safe to show |
 
 ## Open
 
@@ -36,6 +43,8 @@ about 2.5 times the estimate at warm idle, so driving style does not explain it.
 totals can be corrected later. The logger now also records exhaust flow (PID `9E`) and air-fuel ratio
 (`44`). Exhaust is fuel plus air, so fuel = exhaust / (1 + 14.7 x ratio), which is a second opinion from the
 next drive on. To settle it: fill the tank, log the driving, fill again and compare.
+Two drives on 2026-12-31 point the same way: 1.72 L against 0.61 (exhaust) and 0.64 (pressure), and 0.50
+against 0.18 and 0.18. The factor is about 2.8 both times.
 Until then, fuel totals are unverified.
 
 **Also open:** fuel price source.

@@ -69,6 +69,12 @@ With the ignition on, engine off, 6-8 hours after the last run: PID 42 read 12.2
 
 Also listed, PID not yet identified: EVAP vapor pressure, long-term secondary O2 trim.
 
+## Self-test results (Mode 06)
+
+Read on 2026-12-31 with the engine running. Offered: 01 02 21 35 3B 3C 3D 41 42 71 81 A2 A3 A4 A5.
+A2 to A5 are cylinders 1 to 4. Misfires on this or the last drive: 1, 0, 1, 1. Average of the last ten
+drives: 2 each. The results of the other tests have not been read yet.
+
 ## Not supported
 
 `0F` intake air temp (use `68`), `10` MAF, `5C` oil temp, `5E` fuel rate in L/h (use `9D`).
@@ -113,4 +119,4 @@ odometer was never requested. One full round of 18 PIDs plus `ATRV` takes about 
 - [x] Adapter voltage and PID 42 at the same moment, engine running
 - [x] The same comparison with ignition on, engine off
 - [x] Readiness (`0101`)
-- [ ] Mode 06 support
+- [x] Mode 06 support
