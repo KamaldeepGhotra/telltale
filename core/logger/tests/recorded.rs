@@ -94,11 +94,12 @@ fn the_real_drive_becomes_one_correct_trip() {
     );
     assert!(trip.unwrap().is_some());
 
-    // The engine started after about 40 s. The last answer came at 1548 s.
+    // The recording first shows more than 400 rpm at 44.7 s, and the logger looks about twice per
+    // second. The last answer came at 1548 s.
     let trips = store.trips().unwrap();
     assert_eq!(trips.len(), 1);
     let (start, end) = (trips[0].start_ts, trips[0].end_ts.unwrap());
-    assert!((39.0..45.0).contains(&start), "{start}");
+    assert!((44.6..45.4).contains(&start), "{start}");
     assert!((1548.0..1553.0).contains(&end), "{end}");
     assert!(
         clock.now() - end < 5.0,

@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 logger = { path = "../logger" }
 protocol = { path = "../protocol" }
+rusqlite = "0.44"
 transport = { path = "../transport" }
 
 [dev-dependencies]

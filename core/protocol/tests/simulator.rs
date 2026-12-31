@@ -44,7 +44,8 @@ fn connects_identifies_the_car_and_reads_every_supported_pid() {
     let pids = car.supported_pids().unwrap();
     assert!(pids.contains(&0x0C) && pids.contains(&0x68) && pids.contains(&0x9D));
     assert!(!pids.contains(&0x10), "this car has no MAF");
-    for pid in pids.into_iter().filter(|p| *p != 0x01) {
+    assert_eq!(car.odometer().unwrap(), 42_000.0);
+    for pid in pids.into_iter().filter(|p| ![0x01, 0xA6].contains(p)) {
         assert!(!car.read(pid).unwrap().is_empty(), "{pid:02X}");
     }
     assert!(car.trouble_codes(CodeKind::Stored).unwrap().is_empty());

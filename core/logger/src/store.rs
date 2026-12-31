@@ -12,7 +12,7 @@ const FUEL_G_PER_L: f64 = 745.0;
 const LONGEST_GAP_S: f64 = 10.0;
 
 pub struct Store {
-    db: Connection,
+    pub(crate) db: Connection,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,6 +246,19 @@ impl Store {
         let close = pairs.filter(|(seconds, _)| *seconds <= LONGEST_GAP_S);
         let sum = close.map(|(seconds, sum)| seconds * sum / 2.0).sum();
         Ok((!points.is_empty()).then_some(sum))
+    }
+
+    /// Trouble codes that were first seen on this trip.
+    pub fn new_codes(&self, trip: i64) -> Result<Vec<String>> {
+        let start = "new pending code ";
+        self.db
+            .prepare("SELECT reason FROM snapshots WHERE trip_id = ?1 ORDER BY ts")?
+            .query_map([trip], |row| row.get::<_, String>(0))?
+            .filter_map(|reason| match reason {
+                Ok(reason) => reason.strip_prefix(start).map(|code| Ok(code.to_string())),
+                Err(e) => Some(Err(e)),
+            })
+            .collect()
     }
 
     /// Deletes a finished trip with everything recorded on it. Returns false, and deletes nothing, if

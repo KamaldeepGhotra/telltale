@@ -163,6 +163,16 @@ impl<T: Transport> Session<T> {
         Ok(results)
     }
 
+    /// Total distance in km. It is not part of `read`, because the exact value identifies a car. That
+    /// way it cannot end up among the samples of a trip or in an export.
+    pub fn odometer(&mut self) -> Result<f64, Error> {
+        let data = self.live_data(0xA6)?.swap_remove(0);
+        match data[..] {
+            [a, b, c, d, ..] => Ok(f64::from(u32::from_be_bytes([a, b, c, d])) / 10.0),
+            _ => Err(unexpected("01A6", "too short")),
+        }
+    }
+
     /// Trouble codes from every control unit that answers the standard request.
     pub fn trouble_codes(&mut self, kind: CodeKind) -> Result<Vec<String>, Error> {
         let command = match kind {

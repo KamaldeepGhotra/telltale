@@ -1,7 +1,8 @@
 //! Saves the raw conversation with the adapter, so that a real session can be replayed in tests.
 //!
 //! One line per command: milliseconds since the start, the command, and the reply with line breaks
-//! written as `\r` and `\n`, separated by tabs. The VIN is replaced before anything is written.
+//! written as `\r` and `\n`, separated by tabs. The VIN and the odometer are replaced before anything is
+//! written.
 
 use protocol::reply::{ReplyError, parse};
 use std::fs::File;
@@ -40,6 +41,8 @@ impl<T: Transport> Transport for Recorder<T> {
         let written = match &result {
             // Mode 09 is vehicle information. The VIN is the only part of it we ask for.
             Ok(reply) if line.starts_with("09") => without_vin(reply),
+            // The exact odometer identifies a car too.
+            Ok(_) if line == "01A6" => "REDACTED".to_string(),
             Ok(reply) => reply.clone(),
             Err(e) => format!("# {e:?}"),
         };

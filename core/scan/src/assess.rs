@@ -34,7 +34,7 @@ pub fn assess(e: &Evidence) -> Vec<Finding> {
     all
 }
 
-fn finding(
+pub(crate) fn finding(
     area: &str,
     level: Level,
     title: impl Into<String>,
@@ -324,7 +324,15 @@ fn live(e: &Evidence, all: &mut Vec<Finding>) {
             return;
         }
     };
-    charging(idle, all);
+    all.push(match median(idle, "control module voltage") {
+        Some(volts) => charging(volts, "with the engine idling"),
+        None => finding(
+            "Charging",
+            Level::NotTested,
+            "This car does not report its voltage",
+            "",
+        ),
+    });
     let raised = match &e.raised {
         Live::Done(readings) => Some(readings),
         Live::Skipped(_) => None,
@@ -356,17 +364,13 @@ fn live(e: &Evidence, all: &mut Vec<Finding>) {
             None
         }
     };
-    for (bank, short, long) in [
-        ("", "short-term fuel trim", "long-term fuel trim"),
-        (
-            " (bank 2)",
-            "short-term fuel trim, bank 2",
-            "long-term fuel trim, bank 2",
-        ),
-    ] {
+    for (bank, short, long) in TRIMS {
         let total = |r: &Readings| Some(median(r, short)? + median(r, long)?);
         match total(idle) {
-            Some(at_idle) => mixture(bank, at_idle, raised.and_then(total), all),
+            Some(at_idle) => {
+                let raised = raised.and_then(total).map(|trim| (trim, "at 2500 rpm"));
+                mixture(bank, (at_idle, "at idle"), raised, all);
+            }
             None if bank.is_empty() => {
                 let title = "This car does not report its fuel trims";
                 all.push(finding("Fuel mixture", Level::NotTested, title, ""));
@@ -376,14 +380,32 @@ fn live(e: &Evidence, all: &mut Vec<Finding>) {
     }
 }
 
-/// Where the correction is needed says more than how large it is.
-fn mixture(bank: &str, idle: f64, raised: Option<f64>, all: &mut Vec<Finding>) {
+/// Names of the short-term and long-term trims of each bank of cylinders.
+pub(crate) const TRIMS: [(&str, &str, &str); 2] = [
+    ("", "short-term fuel trim", "long-term fuel trim"),
+    (
+        " (bank 2)",
+        "short-term fuel trim, bank 2",
+        "long-term fuel trim, bank 2",
+    ),
+];
+
+/// Where the correction is needed says more than how large it is. Each value comes with the words
+/// that say when it was measured.
+pub(crate) fn mixture(
+    bank: &str,
+    idle: (f64, &str),
+    raised: Option<(f64, &str)>,
+    all: &mut Vec<Finding>,
+) {
     const AREA: &str = "Fuel mixture";
-    let mut evidence = format!("Correction {idle:+.0} % at idle");
+    let (idle, when) = idle;
+    let mut evidence = format!("Correction {idle:+.0} % {when}");
     match raised {
-        Some(raised) => evidence += &format!(", {raised:+.0} % at 2500 rpm."),
+        Some((raised, when)) => evidence += &format!(", {raised:+.0} % {when}."),
         None => evidence += ".",
     }
+    let raised = raised.map(|(trim, _)| trim);
     let worst = raised.filter(|r| r.abs() > idle.abs()).unwrap_or(idle);
     if worst.abs() <= TRIM_WATCH_PCT {
         let title = format!("The fuel mixture needs little correction{bank}");
@@ -422,7 +444,7 @@ const PRESSURE_LOW_PCT: f64 = 15.0;
 const ENOUGH_PAIRS: usize = 5;
 
 /// Compares the pressure the engine asked for with what arrived. `None` if there are too few values.
-fn fuel_pressure(pairs: &[(f64, f64)]) -> Option<Finding> {
+pub(crate) fn fuel_pressure(pairs: &[(f64, f64)]) -> Option<Finding> {
     const AREA: &str = "Fuel pressure";
     let real: Vec<_> = pairs.iter().filter(|(asked, _)| *asked > 0.0).collect();
     if real.len() < ENOUGH_PAIRS {
@@ -447,15 +469,10 @@ fn fuel_pressure(pairs: &[(f64, f64)]) -> Option<Finding> {
     })
 }
 
-fn charging(idle: &Readings, all: &mut Vec<Finding>) {
+pub(crate) fn charging(volts: f64, when: &str) -> Finding {
     const AREA: &str = "Charging";
-    let Some(volts) = median(idle, "control module voltage") else {
-        let title = "This car does not report its voltage";
-        all.push(finding(AREA, Level::NotTested, title, ""));
-        return;
-    };
-    let evidence = format!("{volts:.1} V with the engine idling.");
-    all.push(if volts < CHARGING_LOW_V {
+    let evidence = format!("{volts:.1} V {when}.");
+    if volts < CHARGING_LOW_V {
         finding(AREA, Level::Act, "The battery is probably not being charged", evidence).advise(
             "A worn alternator, a loose belt or a bad connection can cause this.",
             "Look at the belt and the battery terminals. Many shops test battery and alternator for free.",
@@ -467,7 +484,7 @@ fn charging(idle: &Readings, all: &mut Vec<Finding>) {
         )
     } else {
         finding(AREA, Level::Ok, "The battery is being charged", evidence)
-    });
+    }
 }
 
 /// Returns whether the engine is warm enough to judge the rest.
@@ -522,7 +539,7 @@ fn median(readings: &Readings, signal: &str) -> Option<f64> {
     median_of(readings.get(signal)?.iter().copied())
 }
 
-fn median_of(values: impl Iterator<Item = f64>) -> Option<f64> {
+pub(crate) fn median_of(values: impl Iterator<Item = f64>) -> Option<f64> {
     let mut values: Vec<f64> = values.collect();
     values.sort_by(f64::total_cmp);
     values.get(values.len() / 2).copied()

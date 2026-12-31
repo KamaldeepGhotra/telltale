@@ -5,9 +5,11 @@
 
 pub mod assess;
 pub mod collect;
+pub mod trip;
 
 pub use assess::assess;
 pub use collect::{Evidence, Live, Progress, Readings, collect};
+pub use trip::check_trip;
 
 use logger::store::Store;
 use logger::{Clock, LogError, identify};

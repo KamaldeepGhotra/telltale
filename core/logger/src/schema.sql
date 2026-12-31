@@ -78,3 +78,24 @@ CREATE TABLE IF NOT EXISTS findings (
     check_first TEXT NOT NULL,
     code TEXT
 );
+-- The exact odometer identifies a car almost as well as its VIN. It stays in this file.
+CREATE TABLE IF NOT EXISTS odometer (
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    ts REAL NOT NULL,
+    km REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS services (
+    id INTEGER PRIMARY KEY,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    item TEXT NOT NULL,
+    ts REAL NOT NULL,
+    km REAL
+);
+-- Only intervals that the user changed.
+CREATE TABLE IF NOT EXISTS service_intervals (
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    item TEXT NOT NULL,
+    every_km REAL,
+    every_months REAL,
+    PRIMARY KEY (vehicle_id, item)
+);

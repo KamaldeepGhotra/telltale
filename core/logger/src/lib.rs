@@ -1,5 +1,6 @@
 //! Records one drive, from connecting to switch-off, into a database.
 
+pub mod maintenance;
 pub mod rules;
 pub mod store;
 pub mod trip;
@@ -17,6 +18,7 @@ use trip::{RUNNING_ABOVE_RPM, State, TripState};
 const ENGINE_SPEED: u8 = 0x0C;
 const COOLANT: u8 = 0x05;
 const AMBIENT: u8 = 0x46;
+const ODOMETER: u8 = 0xA6;
 
 /// A crash loses at most this much.
 const SAVE_EVERY_S: f64 = 5.0;
@@ -95,11 +97,19 @@ pub fn identify<T: Transport, C: Clock>(
 ) -> Result<(i64, BTreeSet<u8>), LogError> {
     let info = car.initialize()?;
     let vin = car.vin()?;
-    if let Some(known) = store.vehicle(&vin)? {
-        return Ok(known);
+    let (id, pids) = match store.vehicle(&vin)? {
+        Some(known) => known,
+        None => {
+            let pids = car.supported_pids()?;
+            let id = store.add_vehicle(&vin, &info.protocol, &pids, clock.now())?;
+            (id, pids)
+        }
+    };
+    if pids.contains(&ODOMETER)
+        && let Some(km) = answered(car.odometer())?
+    {
+        store.add_odometer(id, clock.now(), km)?;
     }
-    let pids = car.supported_pids()?;
-    let id = store.add_vehicle(&vin, &info.protocol, &pids, clock.now())?;
     Ok((id, pids))
 }
 
