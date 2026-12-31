@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use telltale::{DriveState, History, Level, Recorder, ScanStep, Scanner, finish_interrupted_trips};
+use telltale::{
+    DriveState, Due, History, Level, Recorder, ScanStep, Scanner, finish_interrupted_trips,
+};
 
 fn new_file(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -211,4 +213,36 @@ fn a_scan_that_loses_the_adapter_says_why() {
     }
     assert!(scanner.state().problem.is_some() && scanner.state().report.is_none());
     assert!(History::open(path).unwrap().scans().unwrap().is_empty());
+}
+
+#[test]
+fn after_a_drive_the_check_and_the_service_list_are_ready() {
+    let path = new_file("service.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 400.0);
+    wait_for(&recorder, DriveState::Ended);
+    phone.join().unwrap();
+    let history = History::open(path).unwrap();
+    let trip = history.trips().unwrap()[0].id;
+    let findings = history.check_trip(trip).unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.area == "Charging" && f.level == Level::Ok)
+    );
+
+    let list = history.maintenance(0.0).unwrap().unwrap();
+    // The simulated car reports this.
+    assert_eq!(list.odometer_km, Some(42_000.0));
+    let oil = "Engine oil and filter".to_string();
+    history
+        .add_service(list.car, oil.clone(), 0.0, Some(20_000.0))
+        .unwrap();
+    let first = history
+        .maintenance(0.0)
+        .unwrap()
+        .unwrap()
+        .services
+        .remove(0);
+    assert_eq!((first.item, first.due), (oil, Due::Overdue));
 }

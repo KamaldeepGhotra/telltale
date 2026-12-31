@@ -3,6 +3,7 @@
 
 pub mod pump;
 
+use logger::maintenance;
 use logger::rules::Rules;
 use logger::store::{self, Store};
 use logger::trip::State;
@@ -353,6 +354,36 @@ pub struct Finding {
     pub code: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum Due {
+    Overdue,
+    Soon,
+    /// Nobody entered when it was last done.
+    Unknown,
+    Later,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Service {
+    pub item: String,
+    pub every_km: Option<f64>,
+    pub every_months: Option<f64>,
+    pub last_ts: Option<f64>,
+    pub last_km: Option<f64>,
+    pub due_ts: Option<f64>,
+    pub due_km: Option<f64>,
+    pub due: Due,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Maintenance {
+    pub car: i64,
+    /// From the car itself, at the last connection.
+    pub odometer_km: Option<f64>,
+    /// Most pressing first.
+    pub services: Vec<Service>,
+}
+
 /// Finishes trips that were cut off, for example when iOS ended the app. Call this when the app
 /// starts, before recording. Otherwise such a trip would keep saying that it is being recorded.
 #[uniffi::export]
@@ -423,23 +454,68 @@ impl History {
 
     /// The report of one scan, most serious first.
     pub fn findings(&self, scan: i64) -> Result<Vec<Finding>, HistoryError> {
-        let findings = self.store().findings(scan)?.into_iter();
-        Ok(findings
-            .map(|f| Finding {
-                area: f.area,
-                level: match f.level {
-                    store::Level::Act => Level::Act,
-                    store::Level::Watch => Level::Watch,
-                    store::Level::NotTested => Level::NotTested,
-                    store::Level::Ok => Level::Ok,
-                },
-                title: f.title,
-                evidence: f.evidence,
-                causes: f.causes,
-                check_first: f.check_first,
-                code: f.code,
-            })
-            .collect())
+        Ok(translate(self.store().findings(scan)?))
+    }
+
+    /// What stands out on one finished drive, most serious first.
+    pub fn check_trip(&self, trip: i64) -> Result<Vec<Finding>, HistoryError> {
+        Ok(translate(scan::check_trip(&self.store(), trip)?))
+    }
+
+    /// Services of the car that was connected last, or nothing if there is no car yet.
+    pub fn maintenance(&self, now: f64) -> Result<Option<Maintenance>, HistoryError> {
+        let store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(None);
+        };
+        let services = store.maintenance(car, now)?.into_iter();
+        Ok(Some(Maintenance {
+            car,
+            odometer_km: store.odometer(car)?.map(|(_, km)| km),
+            services: services
+                .map(|s| Service {
+                    item: s.item,
+                    every_km: s.every_km,
+                    every_months: s.every_months,
+                    last_ts: s.last_ts,
+                    last_km: s.last_km,
+                    due_ts: s.due_ts,
+                    due_km: s.due_km,
+                    due: match s.due {
+                        maintenance::Due::Overdue => Due::Overdue,
+                        maintenance::Due::Soon => Due::Soon,
+                        maintenance::Due::Unknown => Due::Unknown,
+                        maintenance::Due::Later => Due::Later,
+                    },
+                })
+                .collect(),
+        }))
+    }
+
+    /// Notes that a service was done. The distance can be left out if nobody remembers it.
+    pub fn add_service(
+        &self,
+        car: i64,
+        item: String,
+        ts: f64,
+        km: Option<f64>,
+    ) -> Result<(), HistoryError> {
+        Ok(self.store().add_service(car, &item, ts, km)?)
+    }
+
+    /// Takes back the latest entry.
+    pub fn undo_service(&self, car: i64, item: String) -> Result<(), HistoryError> {
+        Ok(self.store().undo_service(car, &item)?)
+    }
+
+    pub fn set_interval(
+        &self,
+        car: i64,
+        item: String,
+        km: Option<f64>,
+        months: Option<f64>,
+    ) -> Result<(), HistoryError> {
+        Ok(self.store().set_interval(car, &item, km, months)?)
     }
 
     /// The last health check, or nothing if no car was ever connected.
@@ -462,6 +538,30 @@ impl History {
                 .collect(),
         }))
     }
+}
+
+fn last_car(store: &Store) -> rusqlite::Result<Option<i64>> {
+    Ok(store.last_monitor_status()?.map(|(car, ..)| car))
+}
+
+fn translate(findings: Vec<store::Finding>) -> Vec<Finding> {
+    let findings = findings.into_iter();
+    findings
+        .map(|f| Finding {
+            area: f.area,
+            level: match f.level {
+                store::Level::Act => Level::Act,
+                store::Level::Watch => Level::Watch,
+                store::Level::NotTested => Level::NotTested,
+                store::Level::Ok => Level::Ok,
+            },
+            title: f.title,
+            evidence: f.evidence,
+            causes: f.causes,
+            check_first: f.check_first,
+            code: f.code,
+        })
+        .collect()
 }
 
 impl History {

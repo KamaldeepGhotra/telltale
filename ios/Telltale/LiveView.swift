@@ -14,6 +14,9 @@ struct LiveView: View {
             if let problem = drive.problem {
                 Text(problem).foregroundStyle(.red).multilineTextAlignment(.center)
             }
+            if let verdict = drive.verdict {
+                Text(verdict).font(.headline).multilineTextAlignment(.center)
+            }
             if drive.live.state == .running {
                 Text("You can switch to another app. Do not swipe Telltale away.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)

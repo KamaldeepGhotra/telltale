@@ -130,7 +130,7 @@ struct ReportView: View {
     }
 }
 
-private struct FindingRow: View {
+struct FindingRow: View {
     let finding: Finding
 
     var body: some View {
@@ -148,7 +148,7 @@ private struct FindingRow: View {
     }
 }
 
-private extension Level {
+extension Level {
     var title: String {
         switch self {
         case .act: "Needs attention"

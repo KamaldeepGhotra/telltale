@@ -81,6 +81,7 @@ struct TripView: View {
     }
 
     @State private var series: [Series] = []
+    @State private var findings: [Finding] = []
     @State private var problem: String?
 
     /// Names as the Rust core stores them, with the title to show.
@@ -90,6 +91,8 @@ struct TripView: View {
         ("coolant temp", "Coolant, °C"),
         ("control module voltage", "Voltage, V"),
         ("long-term fuel trim", "Long-term fuel trim, %"),
+        ("boost pressure", "Boost, kPa (100 is outside air)"),
+        ("fuel rail pressure", "Fuel pressure, kPa"),
     ]
 
     var body: some View {
@@ -101,6 +104,16 @@ struct TripView: View {
                 Text("The car's own fuel signal looks too high. Do not rely on this number yet.")
             }
             if let problem { Text(problem).foregroundStyle(.red) }
+            if !findings.isEmpty {
+                Section("Check of this drive") {
+                    ForEach(findings.indices, id: \.self) { i in
+                        HStack(alignment: .top) {
+                            Image(systemName: findings[i].level.symbol).foregroundStyle(findings[i].level.color)
+                            FindingRow(finding: findings[i])
+                        }
+                    }
+                }
+            }
             ForEach(series) { series in
                 Section(series.title) {
                     Chart(series.points, id: \.ts) { point in
@@ -121,6 +134,7 @@ struct TripView: View {
         .task {
             do {
                 let history = try History.open(database: Database.path)
+                if trip.endTs != nil { findings = try history.checkTrip(trip: trip.id) }
                 series = try signals.compactMap { signal, title in
                     let points = thin(try history.samples(trip: trip.id, signal: signal))
                     return points.isEmpty ? nil : Series(id: signal, title: title, points: points)

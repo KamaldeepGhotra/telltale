@@ -9,9 +9,13 @@ final class Drive {
     private(set) var problem: String?
     private(set) var active = false
     private(set) var stopping = false
+    /// One sentence about the drive that just ended.
+    private(set) var verdict: String?
 
     @ObservationIgnored private var link: AdapterLink?
     @ObservationIgnored private var recorder: Recorder?
+    /// The newest trip before this drive.
+    @ObservationIgnored private var lastTrip: Int64?
     private let database: String
 
     init(database: String = Database.path) {
@@ -23,6 +27,7 @@ final class Drive {
         active = true
         stopping = false
         problem = nil
+        verdict = nil
         live = Drive.nothing(.connecting)
         self.link = link
         // Keeps the live numbers visible. The drive itself goes on if the phone is locked.
@@ -46,6 +51,7 @@ final class Drive {
 
     private func record() {
         guard active, recorder == nil else { return }
+        lastTrip = try? History.open(database: database).trips().first?.id
         let recorder = Recorder.start(database: database)
         self.recorder = recorder
         // nextOutgoing waits, so it needs a thread of its own.
@@ -69,8 +75,19 @@ final class Drive {
         if let recorder { recorder.disconnected() } else { finish() }
     }
 
+    /// Nothing if the engine never ran, because then there is no new trip.
+    private func judge() throws -> String? {
+        let history = try History.open(database: database)
+        guard let trip = try history.trips().first, trip.id != lastTrip else { return nil }
+        let serious = try history.checkTrip(trip: trip.id).filter { $0.level == .act || $0.level == .watch }
+        guard let first = serious.first else { return "Last drive: nothing unusual in what was recorded." }
+        let more = serious.count > 1 ? " and \(serious.count - 1) more" : ""
+        return "Last drive: \(first.title)\(more). See Trips."
+    }
+
     private func finish() {
         problem = problem ?? live.problem
+        if recorder != nil { verdict = try? judge() }
         // Old numbers on screen would look like current ones.
         live = Drive.nothing(.ended)
         link?.close()

@@ -69,6 +69,7 @@ final class TelltaleTests: XCTestCase {
         let history = try History.open(database: database)
         XCTAssertNotNil(try history.trips().first?.endTs)
         XCTAssertEqual(try history.health()?.codes.map(\.code), ["P0301"])
+        XCTAssertEqual(drive.verdict?.hasPrefix("Last drive:"), true)
     }
 
     func testALostConnectionIsExplainedAndTheTripIsKept() async throws {
