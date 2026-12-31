@@ -11,15 +11,16 @@ struct ServiceView: View {
             List {
                 if let problem { Text(problem).foregroundStyle(.red) }
                 if let list {
+                    let known = list.services.filter { $0.due != .unknown }
+                    let blank = list.services.filter { $0.due == .unknown }
+                    if let km = list.odometerKm { LabeledContent("Odometer", value: distance(km)) }
+                    if !known.isEmpty { Section("Tracked") { rows(known, list) } }
                     Section {
-                        ForEach(list.services, id: \.item) { service in
-                            Button { editing = service } label: { ServiceRow(service: service, odometer: list.odometerKm) }
-                                .foregroundStyle(.primary)
-                        }
+                        rows(blank, list)
                     } header: {
-                        if let km = list.odometerKm { Text("Odometer: \(distance(km))") }
+                        if !blank.isEmpty { Text("No record") }
                     } footer: {
-                        Text("Intervals follow Volkswagen's US schedule for the Jetta. Tire rotation is a common recommendation. Your maintenance booklet may differ, and cold weather, short trips and dust call for earlier service. Tap an item to change its interval.")
+                        Text("Intervals follow Volkswagen's US schedule for the Jetta. Tire rotation is a common recommendation. Your maintenance booklet may differ, and cold weather, short trips and dust call for earlier service. Items without a record are fine to leave blank. They never show as due. Tap an item to change its interval or note that it was done.")
                     }
                 }
             }
@@ -34,6 +35,13 @@ struct ServiceView: View {
             .sheet(item: $editing, onDismiss: load) { service in
                 if let list { ServiceForm(car: list.car, service: service, odometer: list.odometerKm) }
             }
+        }
+    }
+
+    private func rows(_ services: [Service], _ list: Maintenance) -> some View {
+        ForEach(services, id: \.item) { service in
+            Button { editing = service } label: { ServiceRow(service: service, odometer: list.odometerKm) }
+                .foregroundStyle(.primary)
         }
     }
 
@@ -57,6 +65,28 @@ private func day(_ timestamp: Double) -> String {
     Date(timeIntervalSince1970: timestamp).formatted(date: .abbreviated, time: .omitted)
 }
 
+private func months(_ count: Double) -> String {
+    let years = count / 12
+    if years >= 1, years == years.rounded() { return years == 1 ? "1 year" : "\(number(years)) years" }
+    return count == 1 ? "1 month" : "\(number(count)) months"
+}
+
+private func interval(_ km: Double?, _ time: Double?) -> String {
+    [km.map(distance), time.map(months)].compactMap { $0 }.joined(separator: " or ")
+}
+
+/// Common choices, from careful to the longest that Volkswagen allows. Any other number can be typed.
+private let choices: [String: (km: [Double], months: [Double])] = [
+    "Engine oil and filter": ([5_000, 8_000, 10_000, 12_000, 16_000], [3, 6, 12]),
+    "Cabin filter": ([15_000, 20_000, 25_000, 32_000], [12, 24]),
+    "Engine air filter": ([20_000, 30_000, 50_000, 96_000], [12, 24, 36, 72]),
+    "Spark plugs": ([60_000, 80_000, 100_000, 128_000], [48, 72]),
+    "Brake fluid": ([], [12, 24, 36]),
+    "Automatic transmission fluid": ([60_000, 80_000, 100_000, 128_000], []),
+    "Tire rotation": ([8_000, 10_000, 12_000, 16_000], [6, 12]),
+    "Inspection": ([16_000, 32_000], [12, 24]),
+]
+
 private struct ServiceRow: View {
     let service: Service
     let odometer: Double?
@@ -76,13 +106,13 @@ private struct ServiceRow: View {
         switch service.due {
         case .overdue: ("Overdue", .red)
         case .soon: ("Due soon", .orange)
-        case .unknown: ("Not entered", .secondary)
+        case .unknown: ("", .secondary)
         case .later: ("OK", .green)
         }
     }
 
     private var detail: String {
-        guard service.due != .unknown else { return "Tap to enter when it was last done." }
+        guard service.due != .unknown else { return "Usually every " + interval(service.everyKm, service.everyMonths) }
         var due: [String] = []
         if let km = service.dueKm {
             if let odometer {
@@ -122,15 +152,19 @@ private struct ServiceForm: View {
                 } header: {
                     Text("Done on")
                 } footer: {
-                    Text("Leave the odometer empty if you do not know it. Then only the time counts.")
+                    Text("A rough date is fine. Leave the odometer empty if you do not know it, and only the time counts. If you do not know either, close this and leave the item blank.")
                 }
-                Section("Interval, whichever comes first") {
-                    field("Every km", $everyKm)
-                    field("Every months", $everyMonths)
+                Section {
+                    pick("Every km", $everyKm, choices[service.item]?.km ?? [], distance)
+                    pick("Every months", $everyMonths, choices[service.item]?.months ?? [], months)
                     Button("Save interval") {
                         change { try $0.setInterval(car: car, item: service.item, km: everyKm, months: everyMonths) }
                     }
                     .disabled(!valid)
+                } header: {
+                    Text("Interval, whichever comes first")
+                } footer: {
+                    Text("Standard: \(interval(service.standardKm, service.standardMonths)). Tap the arrows for common choices, or type your own. Empty means it does not count.")
                 }
                 if let last = service.lastTs {
                     Section("Last entry") {
@@ -166,6 +200,19 @@ private struct ServiceForm: View {
             TextField("none", value: value, format: .number.precision(.fractionLength(0)))
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+        }
+    }
+
+    /// A number to type, with a menu of common choices.
+    private func pick(_ title: String, _ value: Binding<Double?>, _ options: [Double], _ text: @escaping (Double) -> String) -> some View {
+        HStack {
+            field(title, value)
+            Menu {
+                ForEach(options, id: \.self) { option in Button(text(option)) { value.wrappedValue = option } }
+                Button("Do not count this") { value.wrappedValue = nil }
+            } label: {
+                Image(systemName: "chevron.up.chevron.down").accessibilityLabel("Common choices")
+            }
         }
     }
 

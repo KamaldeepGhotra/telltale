@@ -358,9 +358,9 @@ pub struct Finding {
 pub enum Due {
     Overdue,
     Soon,
-    /// Nobody entered when it was last done.
-    Unknown,
     Later,
+    /// Nobody knows when it was last done. That is fine and never warns.
+    Unknown,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -368,6 +368,9 @@ pub struct Service {
     pub item: String,
     pub every_km: Option<f64>,
     pub every_months: Option<f64>,
+    /// The interval before the user changed it.
+    pub standard_km: Option<f64>,
+    pub standard_months: Option<f64>,
     pub last_ts: Option<f64>,
     pub last_km: Option<f64>,
     pub due_ts: Option<f64>,
@@ -477,6 +480,8 @@ impl History {
                     item: s.item,
                     every_km: s.every_km,
                     every_months: s.every_months,
+                    standard_km: s.standard_km,
+                    standard_months: s.standard_months,
                     last_ts: s.last_ts,
                     last_km: s.last_km,
                     due_ts: s.due_ts,

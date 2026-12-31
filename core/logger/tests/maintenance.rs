@@ -74,3 +74,26 @@ fn entries_can_be_taken_back_and_intervals_changed() {
     store.add_odometer(car, NOW, 48_100.0).unwrap();
     assert_eq!(oil(&store, car, NOW).due, Due::Overdue);
 }
+
+#[test]
+fn an_item_without_a_record_never_warns() {
+    let (mut store, car) = car("blank");
+    store.add_odometer(car, NOW, 300_000.0).unwrap();
+    store.add_service(car, OIL, NOW, Some(299_000.0)).unwrap();
+    let all = store.maintenance(car, NOW).unwrap();
+    // The one known item comes first, the blank ones after it.
+    assert_eq!((&all[0].item[..], all[0].due), (OIL, Due::Later));
+    assert!(all[1..].iter().all(|s| s.due == Due::Unknown));
+}
+
+#[test]
+fn the_standard_interval_stays_known_after_a_change() {
+    let (mut store, car) = car("standard");
+    store.set_interval(car, OIL, Some(8_000.0), None).unwrap();
+    let oil = oil(&store, car, NOW);
+    assert_eq!((oil.every_km, oil.every_months), (Some(8_000.0), None));
+    assert_eq!(
+        (oil.standard_km, oil.standard_months),
+        (Some(16_000.0), Some(12.0))
+    );
+}

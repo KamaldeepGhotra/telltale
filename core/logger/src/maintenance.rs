@@ -36,9 +36,9 @@ const SCHEDULE: [Interval; 8] = [
 pub enum Due {
     Overdue,
     Soon,
-    /// Nobody entered when it was last done.
-    Unknown,
     Later,
+    /// Nobody knows when it was last done. That is fine, so it comes last and never warns.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +46,9 @@ pub struct Service {
     pub item: String,
     pub every_km: Option<f64>,
     pub every_months: Option<f64>,
+    /// The interval before the user changed it.
+    pub standard_km: Option<f64>,
+    pub standard_months: Option<f64>,
     pub last_ts: Option<f64>,
     pub last_km: Option<f64>,
     pub due_ts: Option<f64>,
@@ -111,6 +114,8 @@ impl Store {
                 item: standard.item.to_string(),
                 every_km,
                 every_months,
+                standard_km: standard.km,
+                standard_months: standard.months,
                 last_ts,
                 last_km,
                 due_ts,
