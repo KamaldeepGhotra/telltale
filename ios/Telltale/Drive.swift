@@ -25,7 +25,7 @@ final class Drive {
         problem = nil
         live = Drive.nothing(.connecting)
         self.link = link
-        // A locked phone pauses the app, which would end the drive.
+        // Keeps the live numbers visible. The drive itself goes on if the phone is locked.
         UIApplication.shared.isIdleTimerDisabled = true
 
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.record() } }

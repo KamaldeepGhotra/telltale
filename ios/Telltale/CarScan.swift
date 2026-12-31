@@ -26,7 +26,7 @@ final class CarScan {
         report = nil
         step = .connecting
         self.link = link
-        // A locked phone pauses the app, which would end the scan.
+        // The driver has to see when to press the accelerator.
         UIApplication.shared.isIdleTimerDisabled = true
 
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.scan() } }

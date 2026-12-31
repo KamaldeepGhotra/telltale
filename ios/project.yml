@@ -27,6 +27,8 @@ targets:
         CFBundleDisplayName: Telltale
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Keeps a drive recording while another app, such as a map, is on screen.
+        UIBackgroundModes: [bluetooth-central]
         NSBluetoothAlwaysUsageDescription: Telltale reads your car's data through the Bluetooth adapter in its diagnostic port.
   TelltaleTests:
     type: bundle.unit-test

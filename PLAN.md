@@ -49,7 +49,7 @@ The AI is **not a chatbot** (no back-and-forth conversation in this version). It
 - The MQB **security gateway** blocks raw broadcast CAN traffic at the OBD port. We do **not** sniff CAN and do **not** need DBC files.
 - We only get **standard OBD-II (SAE J1979) data**. VW-specific data (oil temp, battery-manager state of charge, etc.) is a stretch goal, not part of the core.
 - No remote lock/unlock/honk, no GPS tracking while away from the car, no cloud.
-- iOS limits background execution. Logging works best with the app in the foreground on a phone mount; Bluetooth background mode is an improvement to try later.
+- iOS limits background execution. The `bluetooth-central` background mode keeps a drive recording behind another app. Swiping the app away still ends it.
 
 ---
 
@@ -292,7 +292,7 @@ Each insight has: `kind`, `severity` (info / watch / act soon), `confidence`, pl
 ## 10. iOS app (Swift / SwiftUI)
 
 - **Transport:** `CoreBluetooth` central. Scan for the adapter, connect, **discover services and find the characteristic(s) with write and notify properties** — don't hard-code UUIDs without checking. ELM327 BLE clones commonly use a `FFF0` service (`FFF1`/`FFF2` characteristics) or a custom 128-bit service; this Vgate instead exposes service `18F0` with `2AF0` (notify) and `2AF1` (write), plus a custom 128-bit service. Details are in `docs/SUPPORTED_PIDS.md`.
-- Add the `bluetooth-central` background mode later as an improvement; foreground logging is fine for v1.
+- The `bluetooth-central` background mode is on, so a map can be on screen during a drive.
 - **TCP transport** for the simulator (dev builds only).
 - **Screens:**
   - **Live:** big, glanceable numbers (speed, RPM, coolant, voltage, fuel trim), connection status. Large text, minimal interaction (driver safety).
@@ -365,7 +365,6 @@ A one-time check for any car, with no history needed. Jetta first, then other pe
 
 ### Stretch goals (only after Phase 6, ask first)
 - VW-specific data via manufacturer diagnostic identifiers (read-only DIDs only, with an extended allowlist reviewed by Kamaldeep).
-- Bluetooth background logging.
 - Natural-language Q&A over insights (a small custom intent model — not an external LLM).
 - Android app reusing the Rust core.
 

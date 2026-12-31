@@ -14,6 +14,10 @@ struct LiveView: View {
             if let problem = drive.problem {
                 Text(problem).foregroundStyle(.red).multilineTextAlignment(.center)
             }
+            if drive.live.state == .running {
+                Text("You can switch to another app. Do not swipe Telltale away.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
             Spacer(minLength: 0)
             VStack(spacing: 0) {
                 Text(number(drive.live.speedKmh))

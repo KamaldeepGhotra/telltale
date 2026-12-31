@@ -33,6 +33,7 @@
 | 2026-12-31 | Do not save a scan that was stopped or lost its connection | Half a scan could look like a clean one |
 | 2026-12-31 | Judge fuel mixture and idle only with a warm engine | A cold engine runs differently on purpose |
 | 2026-12-31 | Name cars by brand and year from the VIN, never by the VIN | Enough to tell cars apart, and safe to show |
+| 2026-12-31 | Keep recording in the background, over Bluetooth only | Without it, opening a map cuts the drive short. Distance comes from the car's speed, so location access is still not needed |
 
 ## Open
 
