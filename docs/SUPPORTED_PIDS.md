@@ -43,8 +43,8 @@ Readiness (`0101`): warning light off, no codes, every supported monitor complet
 | 9D | Engine / vehicle fuel rate | 0.5 / 0.5 g/s at idle (the app's own estimate was 2.47 L/h). Probably too high, see `DECISIONS.md` |
 | A4 | Actual gear | 0 while parked |
 | A6 | Odometer | works; value not recorded here |
-| not identified | Boost pressure sensor A | 99.78 kPa at idle |
-| not identified | Fuel rail pressure | 9910 kPa at idle |
+| 70 | Boost pressure sensor A | 99.78 kPa at idle |
+| 6D | Fuel rail pressure | 9910 kPa at idle |
 
 Adapter voltage (not a PID, probably `ATRV`): 11 V before engine start, 14.0-14.1 V running.
 The adapter reads about 0.8 V lower than PID 42. Over the recorded drive the median gap was 0.80 V with

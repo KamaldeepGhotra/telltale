@@ -34,6 +34,13 @@
 | 2026-12-31 | Judge fuel mixture and idle only with a warm engine | A cold engine runs differently on purpose |
 | 2026-12-31 | Name cars by brand and year from the VIN, never by the VIN | Enough to tell cars apart, and safe to show |
 | 2026-12-31 | Keep recording in the background, over Bluetooth only | Without it, opening a map cuts the drive short. Distance comes from the car's speed, so location access is still not needed |
+| 2026-12-31 | Read VW fault memory with one exact request, `1902AE`, from two control units | It shows fault history that the standard codes leave out. Neighbouring requests can reset or change a control unit, so nothing else of that kind is allowed |
+| 2026-12-31 | Read the fault memory last in a scan | The adapter then talks to one control unit only. The reset at the next connection undoes that |
+| 2026-12-31 | Check a drive when it is opened, and do not store the result | Old drives get checked too, and better rules apply to all of them |
+| 2026-12-31 | Judge the turbo only on drives, and only when high boost was already asked for in the previous reading | A parked engine asks for no boost, and a turbo needs a moment to respond |
+| 2026-12-31 | Log fuel and boost pressure (PIDs `6D`, `70`), both as asked for and as delivered | A difference points to a fault that a single value cannot show |
+| 2026-12-31 | Keep the odometer out of samples, exports and recordings | The exact value identifies a car. It is used only for the service list, on the phone |
+| 2026-12-31 | Service intervals from [Volkswagen's 2022 US schedule](https://static.nhtsa.gov/odi/tsbs/2021/MC-10190515-0001.pdf), changeable in the app | It names the Jetta. The cabin filter is set to 20,000 miles, as in the [2021 Jetta parts list](https://static.nhtsa.gov/odi/tsbs/2021/MC-10198225-0001.pdf), and not to the 40,000 of 2022. Other markets differ. Tire rotation is not in that schedule |
 
 ## Open
 
