@@ -3,7 +3,8 @@ use protocol::allowlist::is_allowed;
 #[test]
 fn accepts_read_only_obd_requests() {
     for cmd in [
-        "0100", "010C", "019D", "01FF", "03", "07", "0A", "0902", "0600", "020200", "020C00",
+        "0100", "010C", "019D", "01FF", "03", "07", "0A", "0902", "0600", "1902AE", "020200",
+        "020C00",
     ] {
         assert!(is_allowed(cmd), "{cmd}");
     }
@@ -13,8 +14,8 @@ fn accepts_read_only_obd_requests() {
 fn accepts_listed_adapter_commands() {
     for cmd in [
         "ATZ", "ATWS", "ATE0", "ATE1", "ATL0", "ATL1", "ATS0", "ATS1", "ATH0", "ATH1", "ATTP0",
-        "ATTP6", "ATAT0", "ATAT2", "ATST32", "ATRV", "ATI", "AT@1", "ATDP", "ATDPN", "ATCAF0",
-        "ATCAF1",
+        "ATSH7E0", "ATSH7E1", "ATTP6", "ATAT0", "ATAT2", "ATST32", "ATRV", "ATI", "AT@1", "ATDP",
+        "ATDPN", "ATCAF0", "ATCAF1",
     ] {
         assert!(is_allowed(cmd), "{cmd}");
     }
@@ -48,7 +49,8 @@ rejects! {
     rejects_kwp_3b_write_data: "3B01";
     rejects_atpp_programmable_parameters: "ATPP01SV00", "ATPPFFON", "ATPPS";
     rejects_atsp_because_it_saves_to_permanent_memory: "ATSP0", "ATSP6", "ATSPA6", "ATSPC";
-    rejects_atsh_header_change: "ATSH7E0";
+    rejects_other_modules: "ATSH7DF", "ATSH7E2", "ATSH715", "ATSH710", "ATSH", "ATSH7E", "ATSH7E00";
+    rejects_other_fault_requests: "19", "1902", "1902FF", "1901AE", "1902AE00", "14FFFF", "8502";
     rejects_atcra_receive_filter: "ATCRA7E8";
     rejects_atma_monitor_all: "ATMA";
     rejects_at_at2_device_description_write: "AT@3ABCDEFGHIJKL";

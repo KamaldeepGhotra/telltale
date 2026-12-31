@@ -76,8 +76,17 @@ pub fn self_test_name(monitor: u8) -> &'static str {
 /// Decodes the data bytes that follow `41 <pid>`.
 /// Returns `None` if we have no formula for the PID or the data is too short.
 pub fn pid(pid: u8, data: &[u8]) -> Option<Vec<Reading>> {
-    if pid == 0x68 {
-        return intake_temperatures(data);
+    match pid {
+        0x68 => return intake_temperatures(data),
+        0x6D => {
+            let names = ["fuel rail pressure, asked", "fuel rail pressure"];
+            return asked_and_delivered(data, names, 10.0);
+        }
+        0x70 => {
+            let names = ["boost pressure, asked", "boost pressure"];
+            return asked_and_delivered(data, names, 1.0 / 32.0);
+        }
+        _ => {}
     }
     let a = f64::from(*data.first()?);
     // Only the two-byte formulas use this, so a missing byte matters only to them.
@@ -143,6 +152,55 @@ fn intake_temperatures(data: &[u8]) -> Option<Vec<Reading>> {
         }
     }
     Some(readings)
+}
+
+/// What the engine computer asked for and what the sensor reads, in kPa. The first byte says which of
+/// the two exist. Boost is absolute: about 100 is the pressure of the air around us.
+fn asked_and_delivered(data: &[u8], names: [&'static str; 2], scale: f64) -> Option<Vec<Reading>> {
+    let present = *data.first()?;
+    let mut readings = Vec::new();
+    for (i, signal) in names.into_iter().enumerate() {
+        if present & (1 << i) != 0 {
+            let raw = data.get(1 + 2 * i..3 + 2 * i)?;
+            readings.push(Reading {
+                signal,
+                value: f64::from(u16::from_be_bytes([raw[0], raw[1]])) * scale,
+                unit: "kPa",
+            });
+        }
+    }
+    Some(readings)
+}
+
+/// A fault from a control unit's own memory. The status bits are the same for all makers that use
+/// this service (ISO 14229).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryFault {
+    pub code: String,
+    pub status: u8,
+}
+
+impl MemoryFault {
+    pub fn failing_now(&self) -> bool {
+        self.status & 0x01 != 0
+    }
+
+    pub fn confirmed(&self) -> bool {
+        self.status & 0x08 != 0
+    }
+}
+
+/// Decodes what follows `59 02`: a byte with the supported status bits, then four bytes per fault.
+/// The third byte of a fault says how the part failed. It has no common meaning, so it is left out.
+pub fn memory_faults(data: &[u8]) -> Option<Vec<MemoryFault>> {
+    let (faults, rest) = data.get(1..)?.as_chunks::<4>();
+    rest.is_empty().then(|| {
+        let faults = faults.iter().map(|[a, b, _, status]| MemoryFault {
+            code: trouble_code(*a, *b),
+            status: *status,
+        });
+        faults.collect()
+    })
 }
 
 /// Two bytes hold a letter (2 bits), a digit from 0 to 3 (2 bits) and three hex digits.

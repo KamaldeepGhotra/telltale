@@ -7,10 +7,10 @@ use crate::vehicle::{Engine, Vehicle};
 
 const VERSION: &str = "ELM327 v2.3";
 /// PIDs the real car returned a value for, limited to those in PLAN.md, plus monitor status and the
-/// two that let the fuel rate be checked (44 and 9E).
-const SUPPORTED: [u8; 20] = [
+/// two that let the fuel rate be checked (44 and 9E) and the two with fuel and boost pressure.
+const SUPPORTED: [u8; 22] = [
     0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x44,
-    0x46, 0x68, 0x9D, 0x9E,
+    0x46, 0x68, 0x6D, 0x70, 0x9D, 0x9E,
 ];
 /// Self-test results: misfire counts of cylinders 1 to 4. The real car has these too.
 const SELF_TESTS: [u8; 4] = [0xA2, 0xA3, 0xA4, 0xA5];
@@ -30,6 +30,8 @@ struct Settings {
     headers: bool,
     protocol: char,
     connected: bool,
+    /// The control unit that requests go to. `None` means all of them.
+    module: Option<String>,
 }
 
 impl Default for Settings {
@@ -41,6 +43,7 @@ impl Default for Settings {
             headers: false,
             protocol: '0',
             connected: false,
+            module: None,
         }
     }
 }
@@ -114,6 +117,7 @@ impl Elm327 {
             "H0" | "H1" => self.settings.headers = command == "H1",
             // Timing and formatting options with no visible effect here.
             "AT0" | "AT1" | "AT2" | "CAF0" | "CAF1" => {}
+            "SH7E0" | "SH7E1" => self.settings.module = Some(command[2..].to_string()),
             _ => {
                 if let Some(number) = command.strip_prefix("SP").or(command.strip_prefix("TP")) {
                     let mut chars = number.chars();
@@ -139,6 +143,11 @@ impl Elm327 {
     /// Returns `None` for services this simulator refuses, such as clearing codes.
     fn obd_request(&mut self, command: &str) -> Option<Vec<String>> {
         let message = match command {
+            // Only the engine keeps a fault memory in this simulator. The transmission is silent.
+            "1902AE" => match self.settings.module.as_deref() {
+                Some("7E0") => Some(self.engine_memory()),
+                _ => None,
+            },
             "03" => Some(codes(0x43, &self.vehicle.scenario.faults.stored)),
             "07" => Some(codes(0x47, &self.vehicle.scenario.faults.pending)),
             "0A" => Some(codes(0x4A, &self.vehicle.scenario.faults.permanent)),
@@ -186,6 +195,18 @@ impl Elm327 {
             0x02 => Some([&[0x49, 0x02, 0x01], self.vehicle.scenario.vin.as_bytes()].concat()),
             _ => None,
         }
+    }
+
+    /// Every fault ends with how the part failed (always 00 here) and its status.
+    fn engine_memory(&self) -> Vec<u8> {
+        let mut message = vec![0x59, 0x02, 0xFF];
+        for fault in &self.vehicle.scenario.faults.engine_memory {
+            let (code, status) = fault.split_once(':').expect("a code, a colon and a status");
+            let status = u8::from_str_radix(status, 16).expect("the status is a hex byte");
+            message.extend(code_bytes(code));
+            message.extend([0, status]);
+        }
+        message
     }
 
     /// The first stored code and the car's present values, as if the fault had just happened.
@@ -273,6 +294,17 @@ impl Elm327 {
                 0,
                 0,
             ],
+            // 100 bar at idle, as on the real car, and more under load. 10 kPa per step.
+            0x6D => {
+                let asked = 1000.0 + extra_load * 20.0;
+                let loss = car.scenario.faults.fuel_pressure_loss_pct;
+                asked_and_delivered(asked, loss, 11)
+            }
+            // The turbo is asked for more than the air around us only under load. 1/32 kPa per step.
+            0x70 => {
+                let asked = 100.0 + (car.load_pct - 40.0).max(0.0) * 2.0;
+                asked_and_delivered(asked * 32.0, car.scenario.faults.boost_loss_pct, 10)
+            }
             // The engine burns exactly the right mixture.
             0x44 => word(32768.0),
             // Exhaust is the fuel plus 14.7 times as much air, in kg/h.
@@ -376,6 +408,14 @@ fn bitmap(supported: &[u8], base: u8) -> Option<Vec<u8>> {
 // Casting a float to an integer in Rust limits it to the integer's range, so these cannot overflow.
 fn byte(value: f64) -> u8 {
     value.round() as u8
+}
+
+/// Both values exist (bits 0 and 1). The rest belongs to a second system that this car lacks.
+fn asked_and_delivered(asked: f64, loss_pct: f64, length: usize) -> Vec<u8> {
+    let delivered = asked * (1.0 - loss_pct / 100.0);
+    let mut data = [vec![0b11], word(asked), word(delivered)].concat();
+    data.resize(length, 0);
+    data
 }
 
 fn percent(value: f64) -> u8 {

@@ -1,7 +1,8 @@
 //! One rule at a time, on made-up answers.
 
 use logger::store::{Finding, Level};
-use protocol::decode::{MonitorStatus, SelfTestResult};
+use protocol::decode::{MemoryFault, MonitorStatus, SelfTestResult};
+use protocol::session::Module;
 use scan::{Evidence, Live, Readings, assess};
 
 fn readings(short: f64, long: f64) -> Readings {
@@ -28,6 +29,7 @@ fn healthy() -> Evidence {
         unread_self_tests: 0,
         idle: Live::Done(readings(0.0, 0.0)),
         raised: Live::Done(readings(0.0, 0.0)),
+        memory: vec![],
     }
 }
 
@@ -187,4 +189,51 @@ fn temperature_voltage_and_idle_have_limits() {
     expect(&volts(15.6), Level::Watch, "voltage is high");
     let rough = with_idle(|r| drop(r.insert("engine speed", vec![650.0, 850.0, 640.0, 860.0])));
     expect(&rough, Level::Watch, "idle is unsteady");
+}
+
+#[test]
+fn the_vw_memory_separates_present_faults_from_history() {
+    let fault = |code: &str, status| MemoryFault {
+        code: code.to_string(),
+        status,
+    };
+    let faults = vec![
+        fault("P0300", 0x28),
+        fault("P0171", 0x2F),
+        fault("P2421", 0x04),
+    ];
+    let e = Evidence {
+        memory: vec![(Module::Engine, Some(faults)), (Module::Transmission, None)],
+        ..healthy()
+    };
+    expect(&e, Level::Act, "P0171 (engine, active)");
+    expect(&e, Level::Watch, "P0300 (engine, history)");
+    expect(&e, Level::Watch, "P2421 (engine, not confirmed)");
+    expect(&e, Level::NotTested, "transmission did not answer");
+}
+
+#[test]
+fn low_fuel_pressure_at_either_engine_speed_is_reported_once() {
+    let with = |given: f64| {
+        let mut r = readings(0.0, 0.0);
+        r.insert("fuel rail pressure, asked", vec![10_000.0; 8]);
+        r.insert("fuel rail pressure", vec![given; 8]);
+        Live::Done(r)
+    };
+    for (idle, raised, level) in [
+        (9_900.0, 9_900.0, Level::Ok),
+        (9_900.0, 7_000.0, Level::Act),
+        (7_000.0, 9_900.0, Level::Act),
+    ] {
+        let all = assess(&Evidence {
+            idle: with(idle),
+            raised: with(raised),
+            ..healthy()
+        });
+        let found: Vec<_> = all.iter().filter(|f| f.area == "Fuel pressure").collect();
+        assert!(
+            found.len() == 1 && found[0].level == level,
+            "{idle} {raised}: {found:#?}"
+        );
+    }
 }

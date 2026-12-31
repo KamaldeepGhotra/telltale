@@ -25,6 +25,11 @@ pub fn is_allowed(cmd: &str) -> bool {
     if matches!(cmd, "03" | "07" | "0A") {
         return true;
     }
+    // VW fault memory: address the engine or the transmission, then ask for its fault list. The list
+    // is the only request of this kind. Its neighbours can reset or change a control unit.
+    if matches!(cmd, "ATSH7E0" | "ATSH7E1" | "1902AE") {
+        return true;
+    }
     // Freeze frame: one PID, always from frame 00, the only one every car has.
     if let Some(rest) = cmd.strip_prefix("02") {
         return rest.strip_suffix("00").is_some_and(is_hex_byte);

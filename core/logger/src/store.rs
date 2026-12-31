@@ -105,14 +105,21 @@ pub struct Scan {
     pub car: String,
 }
 
-/// Brand and model year, read from the VIN. The VIN itself is not shown.
-fn car_name(vin: &str) -> String {
-    let brand = match vin.get(..2).unwrap_or_default() {
-        "WV" | "3V" | "1V" => "Volkswagen",
+const VOLKSWAGEN: &str = "Volkswagen";
+
+/// The first characters of a VIN belong to the maker.
+fn brand(vin: &str) -> &'static str {
+    match vin.get(..2).unwrap_or_default() {
+        "WV" | "3V" | "1V" => VOLKSWAGEN,
         "KM" | "5N" | "2H" => "Hyundai",
         "JA" | "4A" => "Mitsubishi",
         _ => "Car",
-    };
+    }
+}
+
+/// Brand and model year, read from the VIN. The VIN itself is not shown.
+fn car_name(vin: &str) -> String {
+    let brand = brand(vin);
     // North American rule: position 10 is the year. A letter in position 7 means 2010 or later.
     let vin = vin.as_bytes();
     let year = b"ABCDEFGHJKLMNPRSTVWXY123456789"
@@ -172,6 +179,13 @@ impl Store {
             params![vin, protocol, pids.join(" "), ts],
         )?;
         Ok(self.db.last_insert_rowid())
+    }
+
+    /// Whether this is a car from Volkswagen, whose control units keep a fault memory of their own.
+    pub fn is_volkswagen(&self, vehicle: i64) -> Result<bool> {
+        let sql = "SELECT vin FROM vehicles WHERE id = ?1";
+        let vin: String = self.db.query_row(sql, [vehicle], |row| row.get(0))?;
+        Ok(brand(&vin) == VOLKSWAGEN)
     }
 
     pub fn begin_trip(&mut self, vehicle: i64, trip: &NewTrip) -> Result<i64> {

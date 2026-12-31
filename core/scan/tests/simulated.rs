@@ -92,6 +92,10 @@ fn finds_every_fault_of_the_worn_car() {
         (Level::Watch, "Cylinder 2 misfires more"),
         (Level::Act, "not being charged"),
         (Level::Watch, "lean at idle, but not at higher"),
+        (Level::Watch, "P0300 (engine, history)"),
+        (Level::Watch, "P2421 (engine, history)"),
+        (Level::NotTested, "The transmission did not answer"),
+        (Level::Act, "fuel pressure is too low"),
         (Level::Ok, "The idle is steady"),
         (Level::Ok, "temperature is normal"),
     ] {

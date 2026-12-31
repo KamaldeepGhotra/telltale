@@ -69,6 +69,7 @@ struct ScanView: View {
                     .font(.system(size: 60, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(holding ? .green : .primary)
+            case .memory: step("Reading the VW fault memory", "Release the accelerator.")
             case .ended: step("Saving")
             }
         }

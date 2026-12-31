@@ -4,6 +4,7 @@
 use crate::collect::{Evidence, Live, Readings};
 use logger::store::{Finding, Level};
 use protocol::decode::{Outcome, self_test_name};
+use protocol::session::Module;
 use std::collections::BTreeSet;
 
 const WARM_C: f64 = 75.0;
@@ -24,6 +25,7 @@ const RECENTLY_CLEARED_KM: f64 = 200.0;
 pub fn assess(e: &Evidence) -> Vec<Finding> {
     let mut all = Vec::new();
     codes(e, &mut all);
+    memory(e, &mut all);
     readiness(e, &mut all);
     self_tests(e, &mut all);
     misfires(e, &mut all);
@@ -96,7 +98,10 @@ fn codes(e: &Evidence, all: &mut Vec<Finding>) {
         ));
     }
     if seen.is_empty() && !light && e.stored.is_some() && e.pending.is_some() {
-        let note = "Only standard codes are read. The brand's own fault memory can hold more.";
+        let note = match e.memory[..] {
+            [] => "Only standard codes are read. The brand's own fault memory can hold more.",
+            _ => "",
+        };
         all.push(finding(AREA, Level::Ok, "No standard trouble codes", note));
     }
 }
@@ -144,6 +149,47 @@ fn code_advice(code: &str) -> (&'static str, &'static str) {
             "",
             "Look up this code for the exact model and year before replacing any part.",
         )
+    }
+}
+
+/// Faults that the control units keep for the workshop. An entry can outlive its fault, so an old
+/// one is a hint and not a present fault.
+fn memory(e: &Evidence, all: &mut Vec<Finding>) {
+    const AREA: &str = "VW fault memory";
+    for (module, faults) in &e.memory {
+        let name = match module {
+            Module::Engine => "engine",
+            Module::Transmission => "transmission",
+        };
+        let Some(faults) = faults else {
+            let title = format!("The {name} did not answer");
+            all.push(finding(AREA, Level::NotTested, title, ""));
+            continue;
+        };
+        if faults.is_empty() {
+            let title = format!("Nothing stored in the {name}");
+            all.push(finding(AREA, Level::Ok, title, ""));
+        }
+        for fault in faults {
+            // Already reported as a standard code.
+            if all.iter().any(|f| f.code.as_ref() == Some(&fault.code)) {
+                continue;
+            }
+            let (level, state, evidence) = if fault.failing_now() {
+                (Level::Act, "active", "The last check of this part failed.")
+            } else if fault.confirmed() {
+                let evidence = "It happened before and is not failing now. The entry has no date.";
+                (Level::Watch, "history", evidence)
+            } else {
+                (Level::Watch, "not confirmed", "Seen, but not confirmed.")
+            };
+            let (causes, check) = code_advice(&fault.code);
+            let title = format!("{} ({name}, {state})", fault.code);
+            all.push(Finding {
+                code: Some(fault.code.clone()),
+                ..finding(AREA, level, title, evidence).advise(causes, check)
+            });
+        }
     }
 }
 
@@ -279,6 +325,17 @@ fn live(e: &Evidence, all: &mut Vec<Finding>) {
         }
     };
     charging(idle, all);
+    let raised = match &e.raised {
+        Live::Done(readings) => Some(readings),
+        Live::Skipped(_) => None,
+    };
+    let pressures = [Some(idle), raised].into_iter().flatten().filter_map(|r| {
+        let asked = r.get("fuel rail pressure, asked")?.iter().copied();
+        let pairs = asked.zip(r.get("fuel rail pressure")?.iter().copied());
+        fuel_pressure(&pairs.collect::<Vec<_>>())
+    });
+    // One line is enough. The worse of the two counts.
+    all.extend(pressures.min_by_key(|f| f.level));
     let warm = cooling(e, idle, all);
     if !warm {
         let title = "Fuel mixture and idle were not judged";
@@ -360,6 +417,36 @@ fn mixture(bank: &str, idle: f64, raised: Option<f64>, all: &mut Vec<Finding>) {
     all.push(finding(AREA, level, format!("{title}{bank}"), evidence).advise(causes, check));
 }
 
+/// The pump follows the request with a short delay, so only a lasting difference counts.
+const PRESSURE_LOW_PCT: f64 = 15.0;
+const ENOUGH_PAIRS: usize = 5;
+
+/// Compares the pressure the engine asked for with what arrived. `None` if there are too few values.
+fn fuel_pressure(pairs: &[(f64, f64)]) -> Option<Finding> {
+    const AREA: &str = "Fuel pressure";
+    let real: Vec<_> = pairs.iter().filter(|(asked, _)| *asked > 0.0).collect();
+    if real.len() < ENOUGH_PAIRS {
+        return None;
+    }
+    // 100 kPa is 1 bar.
+    let bar = median_of(real.iter().map(|(asked, _)| asked / 100.0))?;
+    let given = median_of(real.iter().map(|(asked, given)| given / asked * 100.0))?;
+    let evidence = format!("Asked for about {bar:.0} bar. {given:.0} % of that arrived.");
+    Some(if given < 100.0 - PRESSURE_LOW_PCT {
+        finding(AREA, Level::Act, "The fuel pressure is too low", evidence).advise(
+            "The high-pressure pump, the pump in the tank, a clogged filter or the pressure sensor can cause this.",
+            "Have the fuel pressure measured before replacing a pump.",
+        )
+    } else {
+        finding(
+            AREA,
+            Level::Ok,
+            "The fuel pressure follows the request",
+            evidence,
+        )
+    })
+}
+
 fn charging(idle: &Readings, all: &mut Vec<Finding>) {
     const AREA: &str = "Charging";
     let Some(volts) = median(idle, "control module voltage") else {
@@ -432,7 +519,11 @@ fn steadiness(idle: &Readings, all: &mut Vec<Finding>) {
 
 /// The middle value, so that one odd reading changes nothing.
 fn median(readings: &Readings, signal: &str) -> Option<f64> {
-    let mut values = readings.get(signal)?.clone();
+    median_of(readings.get(signal)?.iter().copied())
+}
+
+fn median_of(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let mut values: Vec<f64> = values.collect();
     values.sort_by(f64::total_cmp);
     values.get(values.len() / 2).copied()
 }

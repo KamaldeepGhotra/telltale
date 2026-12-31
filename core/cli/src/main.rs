@@ -123,6 +123,9 @@ fn scan(transport: Box<dyn Transport>, path: &Path) -> Result<(), LogError> {
                     "In park, hold the engine at 2500 rpm".to_string()
                 }
                 Progress::HoldRevs { holding: true, .. } => "Good, keep holding".to_string(),
+                Progress::Memory => {
+                    "Reading the VW fault memory. Release the accelerator.".to_string()
+                }
             };
             if text != last {
                 println!("{text}");

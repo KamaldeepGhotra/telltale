@@ -1,7 +1,7 @@
 # A warm, neglected car standing still: idles for 60 s, then holds 2500 rpm for 60 s, then idles.
 # An air leak makes it run lean at idle, cylinder 2 misfires, and the alternator is weak.
 
-vin = "SIMULATEDWORNCAR1" # deliberately not a real VIN
+vin = "3VWWORNCARSIM0001" # deliberately not a real VIN, but it starts like one of a VW
 ambient_c = 10.0
 start_coolant_c = 88.0
 fuel_level_pct = 40.0
@@ -31,3 +31,5 @@ idle_trim_pct = 18.0
 raised_trim_pct = 3.0
 vapour_leak = true
 charging_v = 12.4
+engine_memory = ["P0302:2F", "P0300:28", "P2421:28"]
+fuel_pressure_loss_pct = 30.0

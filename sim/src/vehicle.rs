@@ -40,6 +40,11 @@ pub struct Faults {
     pub idle_trim_pct: f64,
     pub raised_trim_pct: f64,
     pub vapour_leak: bool,
+    /// The engine's own fault memory: code, a colon and the status byte, such as "P0300:28".
+    pub engine_memory: Vec<String>,
+    /// How much less fuel pressure and boost arrive than the engine asks for.
+    pub fuel_pressure_loss_pct: f64,
+    pub boost_loss_pct: f64,
     /// Voltage with the engine running. 14.5 if not given.
     pub charging_v: Option<f64>,
 }

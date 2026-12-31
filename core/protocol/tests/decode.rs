@@ -113,3 +113,30 @@ fn compares_a_self_test_with_the_limits_of_the_car() {
     assert_eq!(outcome(0x85, 0xFFFF, 0xFFF6, 10), Outcome::Passed);
     assert_eq!(outcome(0x85, 0xFFF0, 0xFFF6, 10), Outcome::Failed);
 }
+
+#[test]
+fn reads_pressure_asked_for_and_delivered() {
+    let values = |pid, data: &[u8]| {
+        let readings = decode::pid(pid, data).unwrap();
+        readings.iter().map(|r| r.value).collect::<Vec<_>>()
+    };
+    // 9910 kPa and 99.78 kPa are what another app showed for the real car at idle.
+    let rail = [0x03, 0x03, 0xE8, 0x03, 0xDF, 0, 0, 0, 0, 0, 0];
+    assert_eq!(values(0x6D, &rail), [10000.0, 9910.0]);
+    let boost = [0x02, 0, 0, 0x0C, 0x79, 0, 0, 0, 0, 0];
+    assert_eq!(values(0x70, &boost), [99.78125]);
+    assert_eq!(decode::pid(0x70, &[0x03, 0, 0, 0x0C]), None);
+}
+
+#[test]
+fn reads_the_fault_memory_of_a_control_unit() {
+    let data = [0xFF, 0x03, 0x00, 0x00, 0x28, 0x24, 0x21, 0x00, 0x2F];
+    let faults = decode::memory_faults(&data).unwrap();
+    assert_eq!(faults[0].code, "P0300");
+    assert!(faults[0].confirmed() && !faults[0].failing_now());
+    assert_eq!(faults[1].code, "P2421");
+    assert!(faults[1].failing_now());
+    assert_eq!(decode::memory_faults(&[0xFF]), Some(vec![]));
+    assert_eq!(decode::memory_faults(&data[..7]), None);
+    assert_eq!(decode::memory_faults(&[]), None);
+}

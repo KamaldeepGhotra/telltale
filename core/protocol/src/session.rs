@@ -1,7 +1,7 @@
 //! A conversation with one adapter: set it up, then ask questions.
 
 use crate::allowlist::is_allowed;
-use crate::decode::{self, MonitorStatus, Reading, SelfTestResult};
+use crate::decode::{self, MemoryFault, MonitorStatus, Reading, SelfTestResult};
 use crate::reply::{self, ReplyError};
 use std::collections::BTreeSet;
 use transport::{Transport, TransportError};
@@ -39,6 +39,16 @@ pub struct FreezeFrame {
     pub code: String,
     pub readings: Vec<Reading>,
 }
+
+/// Control units whose own fault memory can be read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Module {
+    Engine,
+    Transmission,
+}
+
+/// `None` means that the control unit gave no answer.
+pub type ModuleMemory = (Module, Option<Vec<MemoryFault>>);
 
 /// Owns the transport and never hands it out, so nothing can go around `send`.
 pub struct Session<T: Transport> {
@@ -198,6 +208,45 @@ impl<T: Transport> Session<T> {
             }
         }
         Ok(Some(FreezeFrame { code, readings }))
+    }
+
+    /// Reads the fault memory of single control units, the way VW stores it. This takes the session, because the adapter keeps
+    /// talking to one control unit afterwards. The reset at the next connection undoes that.
+    pub fn into_memory_faults(mut self, modules: &[Module]) -> Result<Vec<ModuleMemory>, Error> {
+        let mut all = Vec::new();
+        for module in modules {
+            let faults = match self.memory_faults(*module) {
+                Err(Error::Reply(_) | Error::Unexpected { .. }) => None,
+                other => Some(other?),
+            };
+            all.push((*module, faults));
+        }
+        Ok(all)
+    }
+
+    fn memory_faults(&mut self, module: Module) -> Result<Vec<MemoryFault>, Error> {
+        const COMMAND: &str = "1902AE";
+        self.send_setting(match module {
+            Module::Engine => "ATSH7E0",
+            Module::Transmission => "ATSH7E1",
+        })?;
+        let mut result = self.query(COMMAND);
+        // Code 78 means "still working on it". Asking again is harmless.
+        for _ in 0..3 {
+            if !matches!(
+                result,
+                Err(Error::Reply(ReplyError::Negative { code: 0x78, .. }))
+            ) {
+                break;
+            }
+            result = self.query(COMMAND);
+        }
+        let messages = result?;
+        messages
+            .iter()
+            .find_map(|m| m.strip_prefix(&[0x59, 0x02]))
+            .and_then(decode::memory_faults)
+            .ok_or_else(|| unexpected(COMMAND, &format!("{messages:02X?}")))
     }
 
     /// Check-engine light, code count and unfinished self-tests, combined over all control units.

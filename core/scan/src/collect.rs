@@ -3,7 +3,7 @@
 use logger::trip::RUNNING_ABOVE_RPM;
 use logger::{Clock, LogError, answered};
 use protocol::decode::{MonitorStatus, SelfTestResult};
-use protocol::session::{CodeKind, Error, FreezeFrame, Session};
+use protocol::session::{CodeKind, Error, FreezeFrame, ModuleMemory, Session};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,8 +13,8 @@ const RUN_TIME: u8 = 0x1F;
 const DISTANCE_SINCE_CLEARED: u8 = 0x31;
 const ENGINE_SPEED: u8 = 0x0C;
 const VEHICLE_SPEED: u8 = 0x0D;
-/// Engine and vehicle speed, fuel trims of both banks, voltage and coolant.
-const LIVE: [u8; 8] = [
+/// Engine and vehicle speed, fuel trims of both banks, voltage, coolant and fuel rail pressure.
+const LIVE: [u8; 9] = [
     ENGINE_SPEED,
     VEHICLE_SPEED,
     0x06,
@@ -23,6 +23,7 @@ const LIVE: [u8; 8] = [
     0x09,
     0x42,
     0x05,
+    0x6D,
 ];
 
 const IDLE_S: f64 = 20.0;
@@ -45,6 +46,8 @@ pub enum Progress {
         rpm: f64,
         holding: bool,
     },
+    /// The brand's own fault memory.
+    Memory,
 }
 
 /// All values read of each signal, by name.
@@ -72,6 +75,8 @@ pub struct Evidence {
     pub unread_self_tests: usize,
     pub idle: Live,
     pub raised: Live,
+    /// The brand's own fault memory. Empty for brands we do not know.
+    pub memory: Vec<ModuleMemory>,
 }
 
 /// Returns `None` if `stop` became true.
@@ -128,6 +133,7 @@ pub fn collect<T: Transport, C: Clock>(
         unread_self_tests,
         idle,
         raised,
+        memory: Vec::new(),
     }))
 }
 

@@ -129,7 +129,7 @@ fn refuses_forbidden_and_unknown_commands() {
         "37",
         "3B01",
         "ATPP01SV00",
-        "ATSH7E0",
+        "ATSH715",
         "ATCRA7E8",
         "ATMA",
         "HELLO",

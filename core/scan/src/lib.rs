@@ -11,7 +11,7 @@ pub use collect::{Evidence, Live, Progress, Readings, collect};
 
 use logger::store::Store;
 use logger::{Clock, LogError, identify};
-use protocol::session::Session;
+use protocol::session::{Module, Session};
 use std::sync::atomic::AtomicBool;
 use transport::Transport;
 
@@ -22,13 +22,19 @@ pub fn scan_session<T: Transport, C: Clock>(
     store: &mut Store,
     clock: &C,
     stop: &AtomicBool,
-    on_progress: impl FnMut(Progress),
+    mut on_progress: impl FnMut(Progress),
 ) -> Result<Option<i64>, LogError> {
     let (vehicle, supported) = identify(&mut car, store, clock)?;
     let started = clock.now();
-    let Some(evidence) = collect(&mut car, &supported, clock, stop, on_progress)? else {
+    let Some(mut evidence) = collect(&mut car, &supported, clock, stop, &mut on_progress)? else {
         return Ok(None);
     };
+    // Last, because the adapter talks to single control units from here on.
+    if store.is_volkswagen(vehicle)? {
+        on_progress(Progress::Memory);
+        let modules = [Module::Engine, Module::Transmission];
+        evidence.memory = car.into_memory_faults(&modules)?;
+    }
     store.save_health(
         vehicle,
         started,

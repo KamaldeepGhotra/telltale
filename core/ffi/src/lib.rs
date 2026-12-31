@@ -155,6 +155,8 @@ pub enum ScanStep {
         rpm: f64,
         holding: bool,
     },
+    /// The VW fault memory. The accelerator can be released.
+    Memory,
     /// The connection can be closed.
     Ended,
 }
@@ -249,6 +251,7 @@ fn scan(
             },
             Progress::Idle => ScanStep::Idle,
             Progress::HoldRevs { rpm, holding } => ScanStep::HoldRevs { rpm, holding },
+            Progress::Memory => ScanStep::Memory,
         };
     })
 }
