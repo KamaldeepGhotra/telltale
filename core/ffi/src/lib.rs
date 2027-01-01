@@ -43,6 +43,8 @@ pub struct Live {
     pub coolant_c: Option<f64>,
     pub voltage: Option<f64>,
     pub long_trim_pct: Option<f64>,
+    /// Pressure in the intake manifold above the air outside. Below zero while the engine sucks air in.
+    pub boost_bar: Option<f64>,
     /// Why the drive ended early, in words for the screen.
     pub problem: Option<String>,
 }
@@ -110,6 +112,7 @@ fn record(
     stop: &AtomicBool,
 ) -> Result<(), LogError> {
     let mut store = Store::open(Path::new(database))?;
+    let (mut manifold_kpa, mut outside_kpa) = (None, None);
     let on_event = |event: Event| {
         let mut live = live.lock().expect("no thread panics here");
         match event {
@@ -124,6 +127,8 @@ fn record(
             }
             Event::Reading(r) => {
                 let slot = match r.signal {
+                    "manifold pressure" => &mut manifold_kpa,
+                    "barometric pressure" => &mut outside_kpa,
                     "vehicle speed" => &mut live.speed_kmh,
                     "engine speed" => &mut live.rpm,
                     "coolant temp" => &mut live.coolant_c,
@@ -132,6 +137,9 @@ fn record(
                     _ => return,
                 };
                 *slot = Some(r.value);
+                live.boost_bar = manifold_kpa
+                    .zip(outside_kpa)
+                    .map(|(inside, outside)| (inside - outside) / 100.0);
             }
         }
     };

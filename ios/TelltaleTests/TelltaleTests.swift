@@ -64,6 +64,8 @@ final class TelltaleTests: XCTestCase {
         let link = FakeLink()
         link.reply = car
         let drive = Drive(database: database)
+        var shown: [Live] = []
+        drive.onLive = { shown.append($0) }
         drive.start(over: link)
         try await wait("live values") { drive.live.speedKmh == 50 && drive.live.coolantC == 90 }
         XCTAssertEqual(drive.live.rpm, 753)
@@ -71,6 +73,9 @@ final class TelltaleTests: XCTestCase {
         try await wait("saved") { !drive.active }
         XCTAssertNil(drive.problem)
         XCTAssertNil(drive.live.speedKmh, "an old speed must not look current")
+        XCTAssertTrue(shown.contains { $0.coolantC == 90 })
+        XCTAssertEqual(shown.last?.state, .ended, "the gauges must learn that the drive is over")
+        XCTAssertNil(shown.last?.coolantC)
         XCTAssertTrue(link.closed)
 
         let history = try History.open(database: database)

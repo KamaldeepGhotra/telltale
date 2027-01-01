@@ -83,11 +83,13 @@ fn live_values_appear_and_stopping_keeps_the_trip() {
     let phone = carry(&recorder, 20.0);
     wait_for(&recorder, DriveState::Running);
     let begun = Instant::now();
-    while recorder.live().coolant_c.is_none() {
+    while recorder.live().coolant_c.is_none() || recorder.live().boost_bar.is_none() {
         assert!(begun.elapsed() < Duration::from_secs(5));
         thread::sleep(Duration::from_millis(5));
     }
     assert!(recorder.live().rpm.unwrap() > 400.0);
+    let boost = recorder.live().boost_bar.unwrap();
+    assert!((-1.0..2.0).contains(&boost), "{boost} bar");
     recorder.stop();
     wait_for(&recorder, DriveState::Ended);
     phone.join().unwrap();

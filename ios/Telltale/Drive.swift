@@ -17,6 +17,8 @@ final class Drive {
     /// Both say whether the drive was started automatically.
     @ObservationIgnored var onRecording: (Bool) -> Void = { _ in }
     @ObservationIgnored var onEnd: (Ending, Bool) -> Void = { _, _ in }
+    /// Every new set of live values, and the empty one at the end.
+    @ObservationIgnored var onLive: (Live) -> Void = { _ in }
     private(set) var live = Drive.nothing(.ended)
     private(set) var problem: String?
     private(set) var active = false
@@ -69,7 +71,7 @@ final class Drive {
     }
 
     private static func nothing(_ state: DriveState) -> Live {
-        Live(state: state, speedKmh: nil, rpm: nil, coolantC: nil, voltage: nil, longTrimPct: nil, problem: nil)
+        Live(state: state, speedKmh: nil, rpm: nil, coolantC: nil, voltage: nil, longTrimPct: nil, boostBar: nil, problem: nil)
     }
 
     private func record() {
@@ -87,6 +89,7 @@ final class Drive {
             var told = false
             while let self, self.recorder === recorder {
                 self.live = recorder.live()
+                self.onLive(self.live)
                 if self.live.state == .running, !told {
                     told = true
                     self.onRecording(self.automatic)
@@ -123,6 +126,7 @@ final class Drive {
         if automatic, !saved { problem = nil }
         // Old numbers on screen would look like current ones.
         live = Drive.nothing(.ended)
+        onLive(live)
         link?.close()
         link = nil
         recorder = nil

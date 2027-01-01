@@ -73,6 +73,8 @@
 | 2027-01-01 | Ignore the first 5 s and last 3 s of each stop when measuring the idle | With them, one healthy drive showed a spread of 139 rpm. Without them, all show 3 to 6 |
 | 2027-01-01 | Drives with an open trouble code do not count for learning, a normal outside healthy limits is not used, and neither is one that changed between the first and last five drives | A fault should not become normal. One that was there from the start, or began within the first two or three drives, can still be learned if it is small |
 | 2027-01-01 | Trips less than 5 minutes apart count as one drive | A lost connection cuts a drive into pieces, and one odd drive must not count five times |
+| 2027-01-01 | Show gauges in CarPlay as a Live Activity, not as a widget or a CarPlay app | The app can send it new values during a drive. iOS decides when a widget refreshes, which is too rare for a gauge, and a CarPlay app needs Apple's approval and has fixed layouts. The price: iOS lets it start only while Telltale is on screen |
+| 2027-01-01 | The first gauges are coolant and boost, sent every 2 s. Values older than 30 s become a dash | Both are already recorded, so the car gets no extra questions. Boost is manifold pressure minus outside pressure. Torque would need more requests than the adapter has room for, and the Jetta does not offer oil temperature as a standard value |
 
 ## Open
 

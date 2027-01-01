@@ -18,7 +18,9 @@ targets:
     sources:
       - Telltale
       - path: Generated/telltale.swift
+      - path: Gauges/GaugeAttributes.swift
     dependencies:
+      - target: Gauges
       - framework: Generated/TelltaleCore.xcframework
         embed: false
     info:
@@ -26,10 +28,24 @@ targets:
       properties:
         CFBundleDisplayName: Telltale
         UILaunchScreen: {}
+        NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Keeps a drive recording while another app, such as a map, is on screen.
         UIBackgroundModes: [bluetooth-central]
         NSBluetoothAlwaysUsageDescription: Telltale reads your car's data through the Bluetooth adapter in its diagnostic port.
+  # The gauges on the lock screen and in CarPlay. iOS runs them outside the app.
+  Gauges:
+    type: app-extension
+    platform: iOS
+    sources: [Gauges]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.kamaldeepghotra.Telltale.Gauges
+    info:
+      path: Generated/Gauges-Info.plist
+      properties:
+        CFBundleDisplayName: Telltale
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   TelltaleTests:
     type: bundle.unit-test
     platform: iOS

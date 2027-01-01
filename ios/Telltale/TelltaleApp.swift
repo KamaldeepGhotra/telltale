@@ -12,6 +12,8 @@ struct TelltaleApp: App {
         try? finishInterruptedTrips(database: Database.path)
         // Here and not in a view, because iOS can start the app in the background without a screen.
         let drive = Drive()
+        let gauges = DriveGauges()
+        drive.onLive = { gauges.show($0) }
         _drive = State(initialValue: drive)
         _auto = State(initialValue: AutoRecord(drive: drive) { BluetoothLink(waitingFor: $0, delay: $1) })
     }
