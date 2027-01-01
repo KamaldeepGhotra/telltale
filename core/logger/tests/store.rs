@@ -1,4 +1,4 @@
-use logger::store::{NewTrip, Sample, Start, Store};
+use logger::store::{NewTrip, Sample, Start, Store, drives_in, restore};
 use protocol::session::CodeKind;
 use rusqlite::Connection;
 use std::collections::BTreeSet;
@@ -240,4 +240,41 @@ fn reports_and_codes_belong_to_one_car() {
     let cars: Vec<_> = store.scans().unwrap().into_iter().map(|s| s.car).collect();
     // Position 7 of the first VIN is a digit, so its year is not certain and is left out.
     assert_eq!(cars, ["Volkswagen", "2014 Mitsubishi"]);
+}
+
+#[test]
+fn a_backup_replaces_everything_and_keeps_the_previous_data() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("backup");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let [phone, backup, junk] = ["phone.sqlite", "backup.sqlite", "junk"].map(|f| dir.join(f));
+    let begin = |store: &mut Store| {
+        let car = match store.vehicle("TEST").unwrap() {
+            Some((id, _)) => id,
+            None => store
+                .add_vehicle("TEST", "6", &BTreeSet::new(), 0.0)
+                .unwrap(),
+        };
+        let start = NewTrip {
+            start_ts: 0.0,
+            start_coolant_c: None,
+            ambient_c: None,
+        };
+        let trip = store.begin_trip(car, &start).unwrap();
+        store.finish_trip(trip).unwrap();
+    };
+    let mut store = Store::open(&phone).unwrap();
+    begin(&mut store);
+    store.copy_to(&backup).unwrap();
+    begin(&mut store);
+    begin(&mut store);
+
+    std::fs::write(&junk, "not a database").unwrap();
+    assert!(restore(&phone, &junk).is_err());
+    assert_eq!(store.trips().unwrap().len(), 3, "nothing changed");
+
+    // The app may have the file open on another screen.
+    restore(&phone, &backup).unwrap();
+    assert_eq!(store.trips().unwrap().len(), 1);
+    assert_eq!(drives_in(&dir.join("phone.previous.sqlite")).unwrap(), 3);
 }

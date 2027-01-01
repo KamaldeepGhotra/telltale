@@ -72,6 +72,10 @@ fn a_drive_is_recorded_until_switch_off_and_shown_afterwards() {
         .samples(trips[0].id, "vehicle speed".to_string())
         .unwrap();
     assert!(speeds.len() > 2 && speeds.is_sorted_by(|a, b| a.ts <= b.ts));
+    let copy = new_file("copy.sqlite");
+    history.back_up(copy.clone()).unwrap();
+    assert!(history.back_up(copy.clone()).is_err(), "never overwrites");
+    assert_eq!(History::open(copy).unwrap().trips().unwrap().len(), 1);
     let health = history.health().unwrap().unwrap();
     assert!(health.codes.is_empty() && !health.mil_on);
 }

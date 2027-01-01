@@ -4,7 +4,7 @@ use crate::diary::Measure;
 use crate::trip::RUNNING_ABOVE_RPM;
 use protocol::decode::MonitorStatus;
 use protocol::session::CodeKind;
-use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Result, TransactionBehavior, params};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -22,6 +22,39 @@ pub fn litres_per_s(exhaust_kg_per_h: f64, coasting: bool) -> f64 {
         return 0.0;
     }
     exhaust_kg_per_h / 3.6 / EXHAUST_PER_FUEL / FUEL_G_PER_L
+}
+
+/// How many drives a backup holds. Fails if the file is damaged or not one of ours.
+pub fn drives_in(backup: &Path) -> Result<i64> {
+    let db = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let state: String = db.pragma_query_value(None, "quick_check", |row| row.get(0))?;
+    if state != "ok" {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    let sql = "SELECT count(*) FROM trips JOIN vehicles ON vehicles.id = vehicle_id";
+    db.query_row(sql, [], |row| row.get(0))
+}
+
+/// Replaces everything in `database` with the backup. What was there before is kept next to it, in
+/// a file ending in `previous.sqlite`. Must not run during a drive.
+pub fn restore(database: &Path, backup: &Path) -> Result<()> {
+    drives_in(backup)?;
+    let previous = database.with_extension("previous.sqlite");
+    // A missing file is fine. Any other problem shows when the copy is written.
+    let _ = std::fs::remove_file(&previous);
+    Store::open_alongside(database)?.copy_to(&previous)?;
+    let from = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut to = Connection::open(database)?;
+    // All or nothing: if it is interrupted, SQLite goes back to the old content.
+    rusqlite::backup::Backup::new(&from, &mut to)?.run_to_completion(
+        1000,
+        std::time::Duration::ZERO,
+        None,
+    )?;
+    drop(to);
+    // The backup may come from an older version of the app.
+    Store::open(database)?;
+    Ok(())
 }
 
 pub struct Store {
@@ -277,6 +310,13 @@ impl Store {
                 (ts, litres_per_s(kg_per_h, coasting))
             })
             .collect())
+    }
+
+    /// Writes a complete copy to a new file, even while a drive is being recorded.
+    pub fn copy_to(&self, path: &Path) -> Result<()> {
+        self.db
+            .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
     }
 
     /// Trouble codes that were first seen on this trip.

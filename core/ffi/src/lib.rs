@@ -547,6 +547,18 @@ pub fn finish_interrupted_trips(database: String) -> Result<(), HistoryError> {
     Ok(())
 }
 
+/// How many drives a backup holds. Fails if the file is not a backup.
+#[uniffi::export]
+pub fn drives_in_backup(backup: String) -> Result<i64, HistoryError> {
+    Ok(store::drives_in(Path::new(&backup))?)
+}
+
+/// Replaces everything with a backup. Do not call this during a drive.
+#[uniffi::export]
+pub fn restore_backup(database: String, backup: String) -> Result<(), HistoryError> {
+    Ok(store::restore(Path::new(&database), Path::new(&backup))?)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum DriveKind {
     /// It ended before the engine was warm.
@@ -656,6 +668,11 @@ impl History {
             csv += &format!("{seconds:.3},{quote}{signal}{quote},{value}\n");
         }
         Ok(csv)
+    }
+
+    /// Copies everything, including the VIN, to a file that does not exist yet.
+    pub fn back_up(&self, path: String) -> Result<(), HistoryError> {
+        Ok(self.store().copy_to(Path::new(&path))?)
     }
 
     /// Returns false if the trip is still being recorded.

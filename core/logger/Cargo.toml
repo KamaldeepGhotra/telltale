@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 protocol = { path = "../protocol" }
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 transport = { path = "../transport" }

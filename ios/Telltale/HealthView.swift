@@ -2,6 +2,10 @@ import SwiftUI
 
 /// "Is my car all right?" on one screen, with the reasons.
 struct HealthView: View {
+    let recording: Bool
+    @State private var choosing = false
+    @State private var found: FoundBackup?
+    @State private var restoring: String?
     @State private var overview: Overview?
     @State private var health: Health?
     @State private var problem: String?
@@ -34,6 +38,17 @@ struct HealthView: View {
                         NavigationLink { NotesView() } label: { Label("Notes", systemImage: "note.text") }
                     }
                 }
+                if overview != nil {
+                    Section {
+                        ShareLink("Back up everything", item: Backup(), preview: SharePreview("Telltale backup"))
+                    } footer: {
+                        Text("Deleting the app deletes your drives. The backup is one file with all of them and the car's VIN, so keep it private.")
+                    }
+                }
+                Section {
+                    Button("Restore a backup", systemImage: "arrow.counterclockwise") { choosing = true }.disabled(recording)
+                    if let restoring { Text(restoring).foregroundStyle(.secondary) }
+                }
                 if let health {
                     Section {
                         LabeledContent("Check-engine light", value: health.milOn ? "On" : "Off")
@@ -57,9 +72,49 @@ struct HealthView: View {
                 }
             }
             .navigationTitle("Health")
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { inspect($0) }
+            .alert("Replace all drives?", isPresented: Binding(get: { found != nil }, set: { if !$0 { found = nil } }), presenting: found) { backup in
+                Button("Replace", role: .destructive) { restore(backup) }
+            } message: { backup in
+                Text("The backup holds \(backup.drives) drives. They replace everything in the app now.")
+            }
             .onAppear { Task { await load() } }
             .refreshable { await load() }
         }
+    }
+
+    private struct FoundBackup {
+        let file: URL
+        let drives: Int64
+    }
+
+    /// Works on a copy, because access to the chosen file ends here.
+    private func inspect(_ result: Result<URL, Error>) {
+        do {
+            let chosen = try result.get()
+            let access = chosen.startAccessingSecurityScopedResource()
+            defer { if access { chosen.stopAccessingSecurityScopedResource() } }
+            let copy = URL.temporaryDirectory.appending(path: "restore.sqlite")
+            try? FileManager.default.removeItem(at: copy)
+            try FileManager.default.copyItem(at: chosen, to: copy)
+            found = FoundBackup(file: copy, drives: try drivesInBackup(backup: copy.path(percentEncoded: false)))
+            restoring = nil
+        } catch {
+            restoring = "This file is not a Telltale backup, or it is damaged."
+        }
+    }
+
+    private func restore(_ backup: FoundBackup) {
+        // A drive may have started by itself in the meantime.
+        guard !recording else { return restoring = "Not restored, because a drive is being recorded." }
+        do {
+            try restoreBackup(database: Database.path, backup: backup.file.path(percentEncoded: false))
+            restoring = "Restored \(backup.drives) drives."
+        } catch {
+            restoring = "Not restored: \(error.localizedDescription)"
+        }
+        try? FileManager.default.removeItem(at: backup.file)
+        Task { await load() }
     }
 
     private func headline(_ level: Level) -> String {
@@ -92,6 +147,19 @@ struct HealthView: View {
             problem = nil
         } catch {
             problem = error.localizedDescription
+        }
+    }
+}
+
+/// Written only when the user picks where to save it.
+struct Backup: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { _ in
+            let day = Date.now.formatted(.iso8601.year().month().day())
+            let url = URL.temporaryDirectory.appending(path: "telltale-\(day).sqlite")
+            try? FileManager.default.removeItem(at: url)
+            try History.open(database: Database.path).backUp(path: url.path(percentEncoded: false))
+            return SentTransferredFile(url)
         }
     }
 }
