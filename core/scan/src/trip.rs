@@ -18,7 +18,7 @@ const ENOUGH_BOOST: usize = 3;
 /// A turbo needs a moment. Only a request that already stood in the previous reading counts.
 const BOOST_NEIGHBOUR_S: f64 = 5.0;
 
-type Points = Vec<(f64, f64)>;
+pub(crate) type Points = Vec<(f64, f64)>;
 
 /// Most serious first.
 pub fn check_trip(store: &Store, trip: i64) -> rusqlite::Result<Vec<Finding>> {
@@ -55,15 +55,8 @@ pub fn check_trip(store: &Store, trip: i64) -> rusqlite::Result<Vec<Finding>> {
     }
 
     let speed = read("vehicle speed")?;
-    let warm_from = coolant.iter().find(|p| p.1 >= WARM_C).map(|p| p.0);
     for (bank, short, long) in crate::assess::TRIMS {
-        let long = read(long)?;
-        let total = read(short)?.into_iter().filter_map(|(t, short)| {
-            let warm = warm_from.is_some_and(|from| t >= from);
-            (warm && running(t)).then_some((at(&speed, t)?, short + at(&long, t)?))
-        });
-        let (idle, driving): (Points, Points) = total.partition(|(speed, _)| *speed == 0.0);
-        let typical = |p: &Points| (p.len() >= 3).then(|| median_of(p.iter().map(|p| p.1)))?;
+        let (idle, driving) = warm_trims(&read(short)?, &read(long)?, &speed, &rpm, &coolant);
         let idle = typical(&idle).map(|trim| (trim, "at idle"));
         let driving = typical(&driving).map(|trim| (trim, "while driving"));
         match (idle, driving) {
@@ -86,6 +79,28 @@ pub fn check_trip(store: &Store, trip: i64) -> rusqlite::Result<Vec<Finding>> {
     );
     all.sort_by_key(|f| f.level);
     Ok(all)
+}
+
+/// Short-term and long-term trim together, at idle and while driving, from a warm and running engine.
+pub(crate) fn warm_trims(
+    short: &Points,
+    long: &Points,
+    speed: &Points,
+    rpm: &Points,
+    coolant: &Points,
+) -> (Points, Points) {
+    let warm_from = coolant.iter().find(|p| p.1 >= WARM_C).map(|p| p.0);
+    let total = short.iter().filter_map(|&(t, short)| {
+        let warm = warm_from.is_some_and(|from| t >= from);
+        let running = at(rpm, t).is_some_and(|rpm| rpm > RUNNING_ABOVE_RPM);
+        (warm && running).then_some((at(speed, t)?, short + at(long, t)?))
+    });
+    total.partition(|(speed, _)| *speed == 0.0)
+}
+
+/// The middle value, if there are enough to rely on it.
+pub(crate) fn typical(points: &Points) -> Option<f64> {
+    (points.len() >= 3).then(|| median_of(points.iter().map(|p| p.1)))?
 }
 
 /// The last value read before or at this time.

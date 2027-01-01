@@ -6,6 +6,7 @@
 pub mod assess;
 pub mod collect;
 pub mod compare;
+pub mod features;
 pub mod insights;
 pub mod overview;
 pub mod trip;

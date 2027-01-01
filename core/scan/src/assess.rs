@@ -599,7 +599,7 @@ fn cooling(e: &Evidence, idle: &Readings, all: &mut Vec<Finding>) -> bool {
     !cold
 }
 
-fn mean_and_spread(values: &[f64]) -> (f64, f64) {
+pub(crate) fn mean_and_spread(values: &[f64]) -> (f64, f64) {
     let count = values.len() as f64;
     let mean = values.iter().sum::<f64>() / count;
     let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / count;
