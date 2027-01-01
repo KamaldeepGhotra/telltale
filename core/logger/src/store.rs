@@ -4,7 +4,7 @@ use crate::diary::Measure;
 use crate::trip::RUNNING_ABOVE_RPM;
 use protocol::decode::MonitorStatus;
 use protocol::session::CodeKind;
-use rusqlite::{Connection, OptionalExtension, Result, params};
+use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -391,7 +391,11 @@ impl Store {
             CodeKind::Pending => "pending",
             CodeKind::Permanent => "permanent",
         };
-        let all = self.db.transaction()?;
+        // Reads before it writes. Without claiming the file first, SQLite would not wait for the app, which
+        // may be saving something else, and the recording would end.
+        let all = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let known: Vec<(i64, String)> = all
             .prepare(
                 "SELECT id, code FROM dtc_events WHERE vehicle_id = ?1 AND kind = ?2 AND cleared_ts IS NULL",

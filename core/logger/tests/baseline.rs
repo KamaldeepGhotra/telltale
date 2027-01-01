@@ -5,8 +5,12 @@ use protocol::session::CodeKind;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+fn file(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("baseline-{name}.sqlite"))
+}
+
 fn new_store(name: &str) -> (Store, i64) {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("baseline-{name}.sqlite"));
+    let path = file(name);
     let _ = std::fs::remove_file(&path);
     let mut store = Store::open(&path).unwrap();
     let car = store
@@ -112,4 +116,19 @@ fn an_open_trip_is_untouched() {
     begin(&mut store, car, 2000.0);
     store.save_features(done, 1, &[("charging", 14.6)]).unwrap();
     assert_eq!(store.trips().unwrap()[1].end_ts, None);
+}
+
+#[test]
+fn saving_codes_waits_while_the_app_writes_something_else() {
+    let (mut store, car) = new_store("busy");
+    let other = rusqlite::Connection::open(file("busy")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let code = ["P0171".to_string()];
+    let new = store.update_codes(car, 1.0, CodeKind::Pending, &code);
+    writer.join().unwrap();
+    assert_eq!(new.unwrap(), code);
 }

@@ -13,6 +13,8 @@ pub const DRIVING_TRIM: &str = "driving_trim";
 pub const IDLE_SPREAD: &str = "idle_spread";
 pub const CHARGING: &str = "charging";
 pub const WARM_UP: &str = "warm_up";
+/// Instead of `WARM_UP` if the engine never got hot: what it burned was not enough.
+pub const WARM_UP_AT_LEAST: &str = "warm_up_at_least";
 pub const WARM_UP_COOLANT: &str = "warm_up_coolant";
 pub const WARM_UP_AMBIENT: &str = "warm_up_ambient";
 
@@ -20,6 +22,10 @@ pub const WARM_UP_AMBIENT: &str = "warm_up_ambient";
 const SETTLE_S: f64 = 5.0;
 const PULL_AWAY_S: f64 = 3.0;
 const ENOUGH_IDLE: usize = 10;
+/// Ten minutes at one reading every 5 s.
+const ENOUGH_VOLTS: usize = 120;
+/// How much of the time the car charges at least this hard.
+const CHARGING_HARD: f64 = 0.10;
 const COLD_START_C: f64 = 50.0;
 const WARMED_UP_C: f64 = 80.0;
 const LONGEST_GAP_S: f64 = 10.0;
@@ -39,20 +45,32 @@ pub fn measure(store: &Store, trip: &Trip) -> rusqlite::Result<Vec<(&'static str
 
     let mut volts = read("control module voltage")?;
     volts.retain(|p| at(&rpm, p.0).is_some_and(|rpm| rpm > RUNNING_ABOVE_RPM));
-    all.extend(typical(&volts).map(|volts| (CHARGING, volts)));
+    all.extend(full_charge(&volts).map(|volts| (CHARGING, volts)));
 
     all.extend(idle_spread(&rpm, &speed, &coolant).map(|spread| (IDLE_SPREAD, spread)));
 
     let ambient = read("ambient air temp")?.first().map(|p| p.1);
     let warm_up = warm_up(&coolant, &store.fuel_flow(trip.id)?);
-    if let Some(((from, fuel), ambient)) = warm_up.zip(ambient) {
+    if let Some(((name, from, fuel), ambient)) = warm_up.zip(ambient) {
         all.extend([
-            (WARM_UP, fuel),
+            (name, fuel),
             (WARM_UP_COOLANT, from),
             (WARM_UP_AMBIENT, ambient),
         ]);
     }
     Ok(all)
+}
+
+/// The voltage when the car charges hard. Our Jetta lowers it to about 13.4 V much of the time to save
+/// fuel, so a typical value shows the kind of drive and not the state of the alternator.
+fn full_charge(volts: &Points) -> Option<f64> {
+    if volts.len() < ENOUGH_VOLTS {
+        return None;
+    }
+    let mut volts: Vec<f64> = volts.iter().map(|p| p.1).collect();
+    volts.sort_by(f64::total_cmp);
+    let hard = (volts.len() as f64 * CHARGING_HARD) as usize;
+    Some(volts[volts.len() - hard])
 }
 
 /// How much the engine speed varies at a typical stop with a warm engine, in rpm.
@@ -76,9 +94,13 @@ fn idle_spread(rpm: &Points, speed: &Points, coolant: &Points) -> Option<f64> {
 
 /// The engine's temperature at a cold start, and the fuel it then needed per degree, in millilitres.
 /// The burned fuel makes the heat, so this compares a slow drive with a fast one. Minutes would not.
-fn warm_up(coolant: &Points, fuel: &Points) -> Option<(f64, f64)> {
+fn warm_up(coolant: &Points, fuel: &Points) -> Option<(&'static str, f64, f64)> {
     let start = coolant.first().filter(|p| p.1 <= COLD_START_C)?;
-    let end = coolant.iter().find(|p| p.1 >= WARMED_UP_C)?;
+    let hot = coolant.iter().find(|p| p.1 >= WARMED_UP_C);
+    let (name, end) = match hot {
+        Some(hot) => (WARM_UP, hot),
+        None => (WARM_UP_AT_LEAST, coolant.last()?),
+    };
     let burned: Vec<_> = fuel
         .iter()
         .filter(|p| p.0 >= start.0 && p.0 <= end.0)
@@ -96,5 +118,6 @@ fn warm_up(coolant: &Points, fuel: &Points) -> Option<(f64, f64)> {
         return None;
     }
     let litres: f64 = steps().map(|(seconds, sum)| seconds * sum / 2.0).sum();
-    Some((start.1, litres * 1000.0 / (end.1 - start.1)))
+    let degrees = end.1.max(WARMED_UP_C) - start.1;
+    Some((name, start.1, litres * 1000.0 / degrees))
 }

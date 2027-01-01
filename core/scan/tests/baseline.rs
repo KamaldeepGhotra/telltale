@@ -54,8 +54,21 @@ impl Car {
     }
 
     fn start(&mut self, celsius: f64, fuel: f64) {
+        self.start_at(celsius, celsius, fuel);
+    }
+
+    fn start_at(&mut self, coolant: f64, ambient: f64, fuel: f64) {
         self.drive(&[
             ("warm_up", fuel),
+            ("warm_up_coolant", coolant),
+            ("warm_up_ambient", ambient),
+        ]);
+    }
+
+    /// The engine never got hot, although it burned this much.
+    fn never_hot(&mut self, celsius: f64, fuel: f64) {
+        self.drive(&[
+            ("warm_up_at_least", fuel),
             ("warm_up_coolant", celsius),
             ("warm_up_ambient", celsius),
         ]);
@@ -130,8 +143,9 @@ fn four_of_five_raise_a_warning() {
     let signal = car.expect(Level::Watch, MORE_FUEL);
     assert_eq!(
         signal.finding.evidence,
-        "Normal is -3.0 %. The latest 5 drives: +3.0 %. 4 of 5 are off."
+        "Normal is -3.0 %. The latest 5 drives that show it: +3.0 %. 4 of 5 are off."
     );
+    assert!(signal.finding.check_first.contains("learn again"));
     assert!(signal.finding.causes.contains("can cause"));
 }
 
@@ -239,8 +253,8 @@ fn warm_ups_are_compared_only_at_similar_temperatures() {
     for _ in 0..4 {
         car.start(-15.0, 2.8);
     }
-    let title = "Learning for this temperature: 4 of 5 similar starts";
-    car.expect(Level::NotTested, title);
+    let signal = car.expect(Level::Ok, NORMAL);
+    assert_eq!(signal.points.len(), 5, "the cold ones are not compared yet");
     for _ in 0..10 {
         car.start(-15.0, 2.8);
     }
@@ -264,12 +278,146 @@ fn a_slower_warm_up_at_the_same_temperature_is_noticed() {
         "{}",
         signal.finding.evidence
     );
-    // It gets warmer outside. Old starts say nothing about that.
+    // A few warmer days do not repair it. After a month, the old starts say nothing any more.
     for _ in 0..3 {
         car.start(25.0, 2.0);
     }
-    let title = "Learning for this temperature: 3 of 5 similar starts";
+    car.expect(Level::Watch, SLOW_WARM_UP);
+    car.drives += 30;
+    car.start(25.0, 2.0);
+    let title = "Learning for this temperature: 4 of 5 similar starts";
     car.expect(Level::NotTested, title);
+}
+
+#[test]
+fn three_slow_warm_ups_raise_nothing() {
+    let mut car = Car::new("three");
+    for fuel in [2.0; 12].into_iter().chain([2.8; 3]) {
+        car.start(0.0, fuel);
+    }
+    car.expect(Level::Ok, NORMAL);
+}
+
+#[test]
+fn both_temperatures_must_be_similar() {
+    for (name, coolant, ambient) in [("coolant", 20.0, 0.0), ("ambient", 0.0, 20.0)] {
+        let mut car = Car::new(name);
+        for _ in 0..5 {
+            car.start(0.0, 2.0);
+        }
+        for _ in 0..4 {
+            car.start_at(coolant, ambient, 2.8);
+        }
+        let title = "Learning for this temperature: 4 of 5 similar starts";
+        car.expect(Level::NotTested, title);
+    }
+}
+
+#[test]
+fn an_engine_that_no_longer_gets_hot_is_noticed() {
+    let mut car = Car::new("plateau");
+    for _ in 0..12 {
+        car.start(0.0, 2.0);
+    }
+    // Short errands end too early to say anything.
+    for _ in 0..10 {
+        car.never_hot(0.0, 1.0);
+    }
+    let signal = car.expect(Level::Ok, NORMAL);
+    assert_eq!(signal.points.len(), 7);
+    for _ in 0..4 {
+        car.never_hot(0.0, 4.0);
+    }
+    car.expect(Level::Watch, SLOW_WARM_UP);
+}
+
+#[test]
+fn a_change_while_learning_is_not_learned_as_normal() {
+    for (feature, before, after, later) in [
+        (TRIM, -3.0, 3.0, 9.0),
+        ("charging", 14.6, 14.0, 13.0),
+        ("idle_spread", 5.0, 20.0, 45.0),
+    ] {
+        let mut car = Car::new(&format!("split-{feature}"));
+        car.drives(feature, [before; 5]);
+        car.drives(feature, [after; 5]);
+        car.drives(feature, [later; 5]);
+        let signal = car.expect(Level::NotTested, "Not usable as normal");
+        assert!(signal.finding.evidence.contains("differ too much"));
+    }
+}
+
+#[test]
+fn a_drive_cut_into_pieces_counts_once() {
+    let mut car = Car::new("pieces");
+    car.drives(TRIM, [-3.0; 14]);
+    let begin = car.now() + DAY;
+    for i in 0..5 {
+        let start = NewTrip {
+            start_ts: begin + f64::from(i) * 200.0,
+            start_coolant_c: None,
+            ambient_c: None,
+        };
+        let trip = car.store.begin_trip(car.id, &start).unwrap();
+        car.store.finish_trip(trip).unwrap();
+        car.store
+            .save_features(trip, VERSION, &[(TRIM, 3.0)])
+            .unwrap();
+    }
+    let signal = car.expect(Level::Ok, NORMAL);
+    assert_eq!(signal.points.len(), 15);
+}
+
+#[test]
+fn a_drive_on_which_a_code_appears_does_not_count() {
+    let mut car = Car::new("midway");
+    let start = NewTrip {
+        start_ts: 100.0,
+        start_coolant_c: None,
+        ambient_c: None,
+    };
+    let trip = car.store.begin_trip(car.id, &start).unwrap();
+    let sample = |ts| logger::store::Sample {
+        ts,
+        signal: "engine speed",
+        value: 2000.0,
+    };
+    car.store
+        .add_samples(trip, &[sample(100.0), sample(900.0)])
+        .unwrap();
+    car.store.finish_trip(trip).unwrap();
+    car.store
+        .save_features(trip, VERSION, &[(TRIM, 0.0)])
+        .unwrap();
+    let code = ["P0171".to_string()];
+    for (ts, codes) in [(500.0, &code[..]), (1000.0, &[])] {
+        car.store
+            .update_codes(car.id, ts, CodeKind::Pending, codes)
+            .unwrap();
+    }
+    car.expect(Level::NotTested, "Learning: 0 of 10 drives");
+}
+
+#[test]
+fn a_drive_that_is_still_recorded_is_left_alone() {
+    let mut car = Car::new("recording");
+    car.drives(TRIM, [0.0]);
+    let start = NewTrip {
+        start_ts: car.now() + DAY,
+        start_coolant_c: None,
+        ambient_c: None,
+    };
+    let open = car.store.begin_trip(car.id, &start).unwrap();
+    car.expect(Level::NotTested, "Learning: 1 of 10 drives");
+    assert_eq!(car.store.features(open, VERSION).unwrap(), None);
+}
+
+#[test]
+fn less_fuel_than_before_is_noticed_too() {
+    let mut car = Car::new("less");
+    car.drives(TRIM, [0.0; 10]);
+    car.drives(TRIM, [-5.0; 5]);
+    car.expect(Level::Watch, "The engine needs less fuel than it used to");
 }
 
 #[test]

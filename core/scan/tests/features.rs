@@ -72,7 +72,9 @@ fn drive_without(
             add("coolant temp", now.coolant);
             add("short-term fuel trim", 0.0);
             add("long-term fuel trim", now.long_trim);
-            add("control module voltage", 14.6);
+            // The car charges hard only some of the time, to save fuel.
+            let hard = i % 50 == 0;
+            add("control module voltage", if hard { 14.6 } else { 13.4 });
         }
         if i % 120 == 0 {
             add("ambient air temp", 4.0);
@@ -95,7 +97,7 @@ fn near(value: f64, wanted: f64) {
 #[test]
 fn each_signal_is_measured() {
     // From 20 °C, 0.25 °C more every second, so 80 °C after 240 s.
-    let found = drive("each", 600, |t| Now {
+    let found = drive("each", 620, |t| Now {
         coolant: (20.0 + t / 4.0).min(90.0),
         ..if t < 400.0 { DRIVING } else { IDLE }
     });
@@ -155,8 +157,9 @@ fn a_warm_start_or_a_drive_that_stays_cold_has_no_warm_up() {
         ..DRIVING
     });
     for found in [&warm, &cold] {
-        assert!(!found.keys().any(|k| k.starts_with("warm_up")), "{found:?}");
+        assert!(!found.contains_key("warm_up"), "{found:?}");
     }
+    assert!(!warm.contains_key("charging"), "too short to judge");
     assert!(!cold.contains_key("driving_trim"), "a cold engine differs");
 }
 
@@ -172,8 +175,22 @@ fn a_missing_signal_leaves_the_others() {
         ("control module voltage", "charging", 6),
         ("long-term fuel trim", "idle_trim", 5),
     ] {
-        let found = drive_without("missing", 500, missing, warming);
+        let found = drive_without("missing", 620, missing, warming);
         assert!(!found.contains_key(lost), "without {missing}: {found:?}");
         assert_eq!(found.len(), others, "without {missing}: {found:?}");
     }
+}
+
+#[test]
+fn an_engine_that_never_gets_hot_says_how_much_fuel_was_not_enough() {
+    let found = drive("plateau", 1200, |t| Now {
+        coolant: (20.0 + t / 4.0).min(70.0),
+        ..DRIVING
+    });
+    // 1200 s of fuel did not raise it by the 60 degrees to 80.
+    near(
+        found["warm_up_at_least"],
+        LITRES_PER_S * 1000.0 * 1200.0 / 60.0,
+    );
+    assert_eq!(found["warm_up_coolant"], 20.0);
 }

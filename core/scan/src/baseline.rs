@@ -1,9 +1,7 @@
 //! Learns what is normal for this car from its first good drives, and notices when later drives move
 //! away from it. Normal stays fixed, so that a slow change cannot hide by becoming the new normal.
 
-use crate::assess::{
-    CHARGING_HIGH_V, CHARGING_LOW_V, ROUGH_IDLE_RPM, TRIM_WATCH_PCT, finding, median_of,
-};
+use crate::assess::{CHARGING_HIGH_V, CHARGING_LOW_V, ROUGH_IDLE_RPM, TRIM_WATCH_PCT, finding};
 use crate::features::{self, VERSION, measure};
 use logger::store::{Finding, Level, Store};
 use std::collections::BTreeMap;
@@ -14,13 +12,20 @@ const RECENT: usize = 5;
 const OFF: usize = 4;
 /// A normal that varies a lot widens the limit to this many typical deviations.
 const DEVIATIONS: f64 = 3.0;
+/// But never further than this. If the first drives differ more, something changed while learning.
+const WIDEST: f64 = 2.5;
 /// Turns the median distance from the middle into a standard deviation.
 const MAD_TO_SD: f64 = 1.4826;
 
 /// Warm-up depends on the weather, so each start is compared only with similar ones.
 const SIMILAR_STARTS: usize = 5;
 const SIMILAR_C: f64 = 5.0;
+/// A start from longer ago says nothing about the car today.
+const STARTS_COUNT_S: f64 = 30.0 * 86_400.0;
 const SLOWER_PCT: f64 = 20.0;
+
+/// After a lost connection, the rest of a drive is saved as another trip. It is still one drive.
+const SAME_DRIVE_S: f64 = 300.0;
 
 const AREA: &str = "Wear";
 const NORMAL_TITLE: &str = "Normal for your car";
@@ -125,15 +130,31 @@ const RULES: [Rule; 4] = [
 
 struct Drive {
     ts: f64,
+    end: f64,
     values: BTreeMap<String, f64>,
     /// No trouble code was open.
     good: bool,
 }
 
+impl Drive {
+    /// Adds a later piece of the same drive. What was already measured stays.
+    fn add(&mut self, mut piece: BTreeMap<String, f64>, end: f64, good: bool) {
+        if self.values.contains_key(features::WARM_UP_COOLANT) {
+            // These values belong together, and a drive has only one cold start.
+            piece.retain(|name, _| !name.starts_with(features::WARM_UP));
+        }
+        for (name, value) in piece {
+            self.values.entry(name).or_insert(value);
+        }
+        self.end = end;
+        self.good &= good;
+    }
+}
+
 /// Measures drives that were not measured yet, and compares the latest ones with the car's normal.
 pub fn wear(store: &mut Store, vehicle: i64) -> rusqlite::Result<Wear> {
     let since = store.learning_since(vehicle)?;
-    let mut drives = Vec::new();
+    let mut drives: Vec<Drive> = Vec::new();
     for trip in store.trips_since(vehicle, since)? {
         let values = match store.features(trip.id, VERSION)? {
             Some(values) => values,
@@ -145,11 +166,18 @@ pub fn wear(store: &mut Store, vehicle: i64) -> rusqlite::Result<Wear> {
             }
         };
         let end = trip.end_ts.unwrap_or(trip.start_ts);
-        drives.push(Drive {
-            ts: trip.start_ts,
-            values,
-            good: !store.had_code(vehicle, trip.start_ts, end)?,
-        });
+        let good = !store.had_code(vehicle, trip.start_ts, end)?;
+        match drives.last_mut() {
+            Some(drive) if trip.start_ts - drive.end <= SAME_DRIVE_S => {
+                drive.add(values, end, good)
+            }
+            _ => drives.push(Drive {
+                ts: trip.start_ts,
+                end,
+                values,
+                good,
+            }),
+        }
     }
     let mut signals: Vec<Signal> = RULES.iter().filter_map(|r| compare(r, &drives)).collect();
     signals.extend(warm_up(&drives));
@@ -183,21 +211,27 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
         return signal(finding(AREA, Level::NotTested, title, note), None);
     }
     let first = good.iter().map(|i| measured[*i].1);
-    let normal = median_of(first.clone())?;
+    let normal = middle(first.clone())?;
+    let limit = widened(rule.limit, first.map(|v| (v - normal).abs()));
     let (low, high) = rule.healthy;
-    if !(low..=high).contains(&normal) {
-        let evidence = format!(
+    let evidence = if !(low..=high).contains(&normal) {
+        Some(format!(
             "The first drives showed {} {}. {} to {} is healthy.",
             (rule.show)(normal),
             rule.unit,
             (rule.show)(low),
             (rule.show)(high)
-        );
+        ))
+    } else if limit > rule.limit * WIDEST {
+        Some("The first drives differ too much from each other.".to_string())
+    } else {
+        None
+    };
+    if let Some(evidence) = evidence {
         let unusable = finding(AREA, Level::NotTested, "Not usable as normal", evidence)
             .advise("", "Scan the car. Learn again after a repair.");
         return signal(unusable, None);
     }
-    let limit = widened(rule.limit, first.map(|v| (v - normal).abs()));
     let band = Some((normal - limit, normal + limit));
     let later = &measured[good[NORMAL_DRIVES - 1] + 1..];
     if later.len() < RECENT {
@@ -215,9 +249,9 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
         .filter(|_| higher >= OFF)
         .or(rule.lower.filter(|_| lower >= OFF));
     let mut evidence = format!(
-        "Normal is {} {unit}. The latest {RECENT} drives: {} {unit}.",
+        "Normal is {} {unit}. The latest {RECENT} drives that show it: {} {unit}.",
         (rule.show)(normal),
-        (rule.show)(median_of(recent.into_iter())?),
+        (rule.show)(middle(recent.into_iter())?),
         unit = rule.unit
     );
     if advice.is_some() {
@@ -229,14 +263,24 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
 fn verdict(advice: Option<Advice>, evidence: String) -> Finding {
     match advice {
         Some((title, causes, check)) => {
-            finding(AREA, Level::Watch, title, evidence).advise(causes, check)
+            let check =
+                format!("{check} If something was just repaired, let Telltale learn again.");
+            finding(AREA, Level::Watch, title, evidence).advise(causes, &check)
         }
         None => finding(AREA, Level::Ok, NORMAL_TITLE, evidence),
     }
 }
 
 fn widened(limit: f64, distances: impl Iterator<Item = f64>) -> f64 {
-    limit.max(DEVIATIONS * MAD_TO_SD * median_of(distances).unwrap_or_default())
+    limit.max(DEVIATIONS * MAD_TO_SD * middle(distances).unwrap_or_default())
+}
+
+/// The median. With an even count, the average of the two in the middle, so that it leans to no side.
+fn middle(values: impl Iterator<Item = f64>) -> Option<f64> {
+    let mut values: Vec<f64> = values.collect();
+    values.sort_by(f64::total_cmp);
+    let upper = *values.get(values.len() / 2)?;
+    Some((upper + values[(values.len() - 1) / 2]) / 2.0)
 }
 
 fn code_note<'a>(mut drives: impl Iterator<Item = &'a Drive>) -> &'static str {
@@ -252,6 +296,8 @@ struct ColdStart<'a> {
     coolant: f64,
     ambient: f64,
     fuel: f64,
+    /// Otherwise the engine never got hot, and `fuel` is only the least it needs.
+    got_hot: bool,
 }
 
 impl ColdStart<'_> {
@@ -271,7 +317,8 @@ fn warm_up(drives: &[Drive]) -> Option<Signal> {
                 drive,
                 coolant: value(features::WARM_UP_COOLANT)?,
                 ambient: value(features::WARM_UP_AMBIENT)?,
-                fuel: value(features::WARM_UP)?,
+                fuel: value(features::WARM_UP).or(value(features::WARM_UP_AT_LEAST))?,
+                got_hot: value(features::WARM_UP).is_some(),
             })
         })
         .collect();
@@ -279,25 +326,32 @@ fn warm_up(drives: &[Drive]) -> Option<Signal> {
     let similar = |to: usize| -> Vec<&ColdStart> {
         let before = starts[..to].iter();
         before
-            .filter(|s| s.drive.good && s.is_similar(&starts[to]))
+            .filter(|s| s.drive.good && s.got_hot && s.is_similar(&starts[to]))
             .take(SIMILAR_STARTS)
             .collect()
     };
-    let mut points = Vec::new();
-    let (mut recent, mut distances) = (Vec::new(), Vec::new());
+    // Each start that can be compared, and how far its similar starts are from their own middle.
+    let mut compared: Vec<((f64, f64), Vec<f64>)> = Vec::new();
     for (i, start) in starts.iter().enumerate() {
         let similar = similar(i);
         if similar.len() < SIMILAR_STARTS {
             continue;
         }
-        let normal = median_of(similar.iter().map(|s| s.fuel))?;
+        let normal = middle(similar.iter().map(|s| s.fuel))?;
         let percent = |fuel: f64| fuel / normal * 100.0;
-        points.push((start.drive.ts, percent(start.fuel)));
-        if i + RECENT >= starts.len() {
-            recent.push(percent(start.fuel));
-            distances.extend(similar.iter().map(|s| (percent(s.fuel) - 100.0).abs()));
+        // A short drive ends before the engine is hot, which says nothing.
+        if start.got_hot || percent(start.fuel) > 100.0 + SLOWER_PCT {
+            let distances = similar.iter().map(|s| (percent(s.fuel) - 100.0).abs());
+            compared.push(((start.drive.ts, percent(start.fuel)), distances.collect()));
         }
     }
+    let today = drives.last()?.ts;
+    let recent = &compared[compared.len().saturating_sub(RECENT)..];
+    let recent: Vec<_> = recent
+        .iter()
+        .filter(|(p, _)| today - p.0 <= STARTS_COUNT_S)
+        .collect();
+    let points = compared.iter().map(|c| c.0).collect();
     let signal = |finding, points, normal| {
         Some(Signal {
             name: "Warm-up",
@@ -308,7 +362,7 @@ fn warm_up(drives: &[Drive]) -> Option<Signal> {
         })
     };
     if recent.len() < OFF {
-        let alike = starts.iter().filter(|s| s.drive.good);
+        let alike = starts.iter().filter(|s| s.drive.good && s.got_hot);
         let alike = alike.filter(|s| s.is_similar(latest)).count();
         let title = if alike < SIMILAR_STARTS {
             format!("Learning for this temperature: {alike} of {SIMILAR_STARTS} similar starts")
@@ -318,12 +372,14 @@ fn warm_up(drives: &[Drive]) -> Option<Signal> {
         let note = code_note(starts.iter().map(|s| s.drive));
         return signal(finding(AREA, Level::NotTested, title, note), points, None);
     }
-    let limit = widened(SLOWER_PCT, distances.into_iter());
-    let slower = recent.iter().filter(|p| **p > 100.0 + limit).count();
+    let distances = recent.iter().flat_map(|(_, distances)| distances);
+    let limit = widened(SLOWER_PCT, distances.copied()).min(SLOWER_PCT * WIDEST);
+    let slower = recent.iter().filter(|(p, _)| p.1 > 100.0 + limit);
+    let slower = slower.count();
     let count = recent.len();
-    let change = median_of(recent.into_iter())? - 100.0;
+    let change = middle(recent.iter().map(|(p, _)| p.1))? - 100.0;
     let evidence = format!(
-        "The engine needed {:.0} % {} fuel to get warm than on earlier starts at a similar temperature. Latest {count} starts.",
+        "The engine needed {:.0} % {} fuel to get warm than on earlier starts at a similar temperature, on the latest {count} starts that could be compared.",
         change.abs(),
         if change < 0.0 { "less" } else { "more" }
     );
