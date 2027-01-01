@@ -29,8 +29,9 @@ final class DriveGauges {
     private func update(_ live: Live) {
         guard Date.now.timeIntervalSince(updated) >= Self.updateEvery else { return }
         updated = .now
-        // With the engine stopped, the recorder asks only for the engine speed, so the last boost is old.
-        let state = GaugeAttributes.ContentState(coolantC: live.coolantC, boostBar: live.state == .running ? live.boostBar : nil)
+        // Read every time, so that a new choice shows during the drive.
+        let choice = GaugeChoice.load()
+        let state = GaugeAttributes.ContentState(choice: choice, left: live.value(of: choice.left), right: live.value(of: choice.right))
         let content = ActivityContent(state: state, staleDate: .now + Self.staleAfter)
         if let activity {
             Task { await activity.update(content) }

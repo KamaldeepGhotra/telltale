@@ -27,6 +27,7 @@ fn default_rates_are_reached_at_the_speed_of_the_real_adapter() {
         (Task::Pid(0x0C), 240),
         (Task::Pid(0x0D), 240),
         (Task::Pid(0x9D), 120),
+        (Task::Pid(0x62), 120),
         (Task::Pid(0x9E), 60),
         (Task::Pid(0x05), 24),
         (Task::Pid(0x44), 24),

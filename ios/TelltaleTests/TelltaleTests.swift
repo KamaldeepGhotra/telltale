@@ -84,6 +84,26 @@ final class TelltaleTests: XCTestCase {
         XCTAssertEqual(drive.verdict?.hasPrefix("Last drive:"), true)
     }
 
+    func testAGaugeShowsNothingRatherThanAnOldValue() {
+        var live = Live(state: .running, speedKmh: 3, rpm: 750, coolantC: 90, voltage: 14, longTrimPct: 0, boostBar: -0.6, problem: nil)
+        XCTAssertEqual(live.value(of: .boost), -0.6)
+        XCTAssertNil(live.value(of: .torque), "never received")
+        // Start-stop switched the engine off. Only the engine speed is still asked for.
+        live.state = .paused
+        XCTAssertNil(live.value(of: .boost))
+        XCTAssertNil(live.value(of: .speed))
+        XCTAssertEqual(live.value(of: .rpm), 750)
+        XCTAssertEqual(live.value(of: .coolant), 90, "changes slowly")
+    }
+
+    func testTheChosenGaugesAreRemembered() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "\(UUID())"))
+        XCTAssertEqual(GaugeChoice.load(from: defaults), GaugeChoice(left: .coolant, right: .boost, look: .ring))
+        let choice = GaugeChoice(left: .torque, right: .power, look: .needle)
+        choice.save(to: defaults)
+        XCTAssertEqual(GaugeChoice.load(from: defaults), choice)
+    }
+
     func testALostConnectionIsExplainedAndTheTripIsKept() async throws {
         let link = FakeLink()
         let drive = Drive(database: database)

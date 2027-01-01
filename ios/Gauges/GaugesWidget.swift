@@ -12,25 +12,25 @@ struct GaugesWidget: Widget {
             } compactLeading: {
                 Image(systemName: "gauge.with.needle")
             } compactTrailing: {
-                Text(coolant(context))
+                Text(first(context))
             } minimal: {
-                Text(coolant(context))
+                Text(first(context))
             }
         }
         // CarPlay shows the small size.
         .supplementalActivityFamilies([.small])
     }
 
-    private func coolant(_ context: ActivityViewContext<GaugeAttributes>) -> String {
-        guard !context.isStale, let value = context.state.coolantC else { return "–" }
-        return "\(Int(value))°"
+    private func first(_ context: ActivityViewContext<GaugeAttributes>) -> String {
+        context.state.choice.left.text(context.isStale ? nil : context.state.left)
     }
 }
 
 private extension GaugePair {
     /// If the app stops sending, old numbers must not look like current ones.
     init(_ context: ActivityViewContext<GaugeAttributes>) {
-        self.init(coolantC: context.isStale ? nil : context.state.coolantC,
-                  boostBar: context.isStale ? nil : context.state.boostBar)
+        self.init(choice: context.state.choice,
+                  left: context.isStale ? nil : context.state.left,
+                  right: context.isStale ? nil : context.state.right)
     }
 }

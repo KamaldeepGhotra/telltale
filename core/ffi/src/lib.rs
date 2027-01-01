@@ -11,6 +11,7 @@ use logger::{Event, LogError, SystemClock, log_session};
 use protocol::session::{Error, Session};
 use pump::Pump;
 use scan::{Progress, scan_session};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,8 +46,65 @@ pub struct Live {
     pub long_trim_pct: Option<f64>,
     /// Pressure in the intake manifold above the air outside. Below zero while the engine sucks air in.
     pub boost_bar: Option<f64>,
+    /// Includes what the engine needs to turn itself, so it is a little more than reaches the gearbox.
+    #[uniffi(default)]
+    pub torque_nm: Option<f64>,
+    /// Worked out from torque and engine speed.
+    #[uniffi(default)]
+    pub power_hp: Option<f64>,
+    #[uniffi(default)]
+    pub load_pct: Option<f64>,
+    #[uniffi(default)]
+    pub throttle_pct: Option<f64>,
+    #[uniffi(default)]
+    pub fuel_pressure_bar: Option<f64>,
+    #[uniffi(default)]
+    pub fuel_level_pct: Option<f64>,
+    /// Right now. Unknown at walking pace, where it would be a huge number that means nothing.
+    #[uniffi(default)]
+    pub litres_per_100_km: Option<f64>,
+    #[uniffi(default)]
+    pub intake_air_c: Option<f64>,
+    #[uniffi(default)]
+    pub outside_air_c: Option<f64>,
     /// Why the drive ended early, in words for the screen.
     pub problem: Option<String>,
+}
+
+const SLOWEST_FOR_FUEL_USE_KMH: f64 = 10.0;
+/// Turns newton metres times revolutions per minute into horsepower.
+const NM_RPM_PER_HP: f64 = 7_120.9;
+
+impl Live {
+    /// Takes the latest value of every signal.
+    fn show(&mut self, latest: &HashMap<&str, f64>) {
+        let get = |signal| latest.get(signal).copied();
+        self.speed_kmh = get("vehicle speed");
+        self.rpm = get("engine speed");
+        self.coolant_c = get("coolant temp");
+        self.voltage = get("control module voltage");
+        self.long_trim_pct = get("long-term fuel trim");
+        self.boost_bar = get("manifold pressure")
+            .zip(get("barometric pressure"))
+            .map(|(inside, outside)| (inside - outside) / 100.0);
+        self.torque_nm = get("engine torque")
+            .zip(get("reference torque"))
+            .map(|(percent, full)| percent / 100.0 * full);
+        self.power_hp = self
+            .torque_nm
+            .zip(self.rpm)
+            .map(|(nm, rpm)| nm * rpm / NM_RPM_PER_HP);
+        self.load_pct = get("engine load");
+        self.throttle_pct = get("throttle position");
+        self.fuel_pressure_bar = get("fuel rail pressure").map(|kpa| kpa / 100.0);
+        self.fuel_level_pct = get("fuel level");
+        let coasting = get("fuel rate") == Some(0.0);
+        self.litres_per_100_km = get("exhaust flow")
+            .zip(self.speed_kmh.filter(|v| *v >= SLOWEST_FOR_FUEL_USE_KMH))
+            .map(|(flow, kmh)| store::litres_per_s(flow, coasting) * 3600.0 / kmh * 100.0);
+        self.intake_air_c = get("intake air temp 1");
+        self.outside_air_c = get("ambient air temp");
+    }
 }
 
 /// Records one drive on its own thread.
@@ -112,7 +170,7 @@ fn record(
     stop: &AtomicBool,
 ) -> Result<(), LogError> {
     let mut store = Store::open(Path::new(database))?;
-    let (mut manifold_kpa, mut outside_kpa) = (None, None);
+    let mut latest = HashMap::new();
     let on_event = |event: Event| {
         let mut live = live.lock().expect("no thread panics here");
         match event {
@@ -126,20 +184,8 @@ fn record(
                 }
             }
             Event::Reading(r) => {
-                let slot = match r.signal {
-                    "manifold pressure" => &mut manifold_kpa,
-                    "barometric pressure" => &mut outside_kpa,
-                    "vehicle speed" => &mut live.speed_kmh,
-                    "engine speed" => &mut live.rpm,
-                    "coolant temp" => &mut live.coolant_c,
-                    "control module voltage" => &mut live.voltage,
-                    "long-term fuel trim" => &mut live.long_trim_pct,
-                    _ => return,
-                };
-                *slot = Some(r.value);
-                live.boost_bar = manifold_kpa
-                    .zip(outside_kpa)
-                    .map(|(inside, outside)| (inside - outside) / 100.0);
+                latest.insert(r.signal, r.value);
+                live.show(&latest);
             }
         }
     };
@@ -950,5 +996,46 @@ fn translate_one(f: store::Finding) -> Finding {
 impl History {
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
         self.0.lock().expect("no thread panics here")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live(latest: &[(&str, f64)]) -> Live {
+        let mut live = Live::default();
+        live.show(&latest.iter().copied().collect());
+        live
+    }
+
+    #[test]
+    fn torque_and_power_fit_the_data_sheet() {
+        // The 1.4 TSI gives 250 Nm, and 147 hp at 5000 rpm.
+        let signals = [
+            ("engine torque", 83.74),
+            ("reference torque", 250.0),
+            ("engine speed", 5000.0),
+        ];
+        let full = live(&signals);
+        assert!((full.torque_nm.unwrap() - 209.35).abs() < 0.01);
+        assert!((full.power_hp.unwrap() - 147.0).abs() < 0.1);
+        assert_eq!(live(&signals[..1]).torque_nm, None);
+    }
+
+    #[test]
+    fn fuel_use_is_known_only_while_moving_and_zero_while_coasting() {
+        // 1.5 g/s of fuel is 7.25 litres per hour.
+        let at = |kmh, own| {
+            let signals = [
+                ("exhaust flow", 1.5 * 15.7 * 3.6),
+                ("fuel rate", own),
+                ("vehicle speed", kmh),
+            ];
+            live(&signals).litres_per_100_km
+        };
+        assert!((at(100.0, 4.0).unwrap() - 7.25).abs() < 0.01);
+        assert_eq!(at(100.0, 0.0), Some(0.0));
+        assert_eq!(at(3.0, 4.0), None);
     }
 }

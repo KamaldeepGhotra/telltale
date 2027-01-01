@@ -6,6 +6,7 @@ struct LiveView: View {
     let auto: AutoRecord
     /// The adapter takes one connection at a time.
     let scanning: Bool
+    @State private var choosingGauges = false
 
     var body: some View {
         VStack(spacing: 20) {
@@ -37,10 +38,12 @@ struct LiveView: View {
                 value("Fuel trim", number(drive.live.longTrimPct, digits: 1), "%")
             }
             Spacer(minLength: 0)
+            Button("CarPlay gauges", systemImage: "gauge.with.needle") { choosingGauges = true }
             buttons
         }
         .monospacedDigit()
         .padding()
+        .sheet(isPresented: $choosingGauges) { GaugesView(live: drive.live) }
         #if DEBUG
         .task {
             if UserDefaults.standard.bool(forKey: "simulator") { drive.start(over: SimulatorLink()) }

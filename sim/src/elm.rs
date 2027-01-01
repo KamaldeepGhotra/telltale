@@ -8,9 +8,9 @@ use crate::vehicle::{Engine, Vehicle};
 const VERSION: &str = "ELM327 v2.3";
 /// PIDs the real car returned a value for, limited to those in PLAN.md, plus monitor status and the
 /// two that let the fuel rate be checked (44 and 9E) the two with fuel and boost pressure, and the odometer.
-const SUPPORTED: [u8; 23] = [
+const SUPPORTED: [u8; 25] = [
     0x01, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E, 0x11, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x44,
-    0x46, 0x68, 0x6D, 0x70, 0x9D, 0x9E, 0xA6,
+    0x46, 0x62, 0x63, 0x68, 0x6D, 0x70, 0x9D, 0x9E, 0xA6,
 ];
 /// Self-test results: misfire counts of cylinders 1 to 4. The real car has these too.
 const SELF_TESTS: [u8; 4] = [0xA2, 0xA3, 0xA4, 0xA5];
@@ -321,6 +321,8 @@ impl Elm327 {
             0x33 => vec![100],
             0x42 => word(car.voltage * 1000.0),
             0x46 => vec![celsius(ambient)],
+            0x62 => vec![byte(car.load_pct + 125.0)],
+            0x63 => word(250.0),
             0x68 => vec![
                 0b11,
                 celsius(ambient + 8.0),

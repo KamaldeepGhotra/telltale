@@ -119,6 +119,8 @@ pub fn pid(pid: u8, data: &[u8]) -> Option<Vec<Reading>> {
         0x46 => ("ambient air temp", celsius, "°C"),
         0x5C => ("oil temp", celsius, "°C"),
         0x5E => ("fuel rate", word? / 20.0, "L/h"),
+        0x62 => ("engine torque", a - 125.0, "%"),
+        0x63 => ("reference torque", word?, "Nm"),
         0x9D => ("fuel rate", word? / 50.0, "g/s"),
         0x9E => ("exhaust flow", word? / 5.0, "kg/h"),
         _ => return None,

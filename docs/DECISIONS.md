@@ -75,6 +75,8 @@
 | 2027-01-01 | Trips less than 5 minutes apart count as one drive | A lost connection cuts a drive into pieces, and one odd drive must not count five times |
 | 2027-01-01 | Show gauges in CarPlay as a Live Activity, not as a widget or a CarPlay app | The app can send it new values during a drive. iOS decides when a widget refreshes, which is too rare for a gauge, and a CarPlay app needs Apple's approval and has fixed layouts. The price: iOS lets it start only while Telltale is on screen |
 | 2027-01-01 | The first gauges are coolant and boost, sent every 2 s. Values older than 30 s become a dash | Both are already recorded, so the car gets no extra questions. Boost is manifold pressure minus outside pressure. Torque would need more requests than the adapter has room for, and the Jetta does not offer oil temperature as a standard value |
+| 2027-01-01 | The driver picks two of 14 gauges and one of three looks | Two stay readable at a glance. The list follows the dashboard classics, VW's own sport displays (boost, torque, power) and common add-on gauges. Oil pressure, oil temperature and exhaust temperature are missing because the car does not offer them as standard values or we have no confirmed reading |
+| 2027-01-01 | Record torque (PID `62`) every second, and load and throttle every 3 s instead of every second | Power and torque are more telling, and no rule uses load or throttle. The total falls from 10.8 to about 10.5 requests per second |
 
 ## Open
 

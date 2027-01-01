@@ -18,7 +18,8 @@ targets:
     sources:
       - Telltale
       - path: Generated/telltale.swift
-      - path: Gauges/GaugeAttributes.swift
+      - path: Gauges
+        excludes: [GaugesWidget.swift]
     dependencies:
       - target: Gauges
       - framework: Generated/TelltaleCore.xcframework

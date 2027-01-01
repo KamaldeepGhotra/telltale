@@ -16,6 +16,14 @@ const TOTALS_VERSION: i64 = 1;
 /// Readings further apart than this say nothing about what happened between them.
 const LONGEST_GAP_S: f64 = 10.0;
 
+/// The car's own fuel rate is too high, so it only shows when no fuel is injected at all.
+pub fn litres_per_s(exhaust_kg_per_h: f64, coasting: bool) -> f64 {
+    if coasting {
+        return 0.0;
+    }
+    exhaust_kg_per_h / 3.6 / EXHAUST_PER_FUEL / FUEL_G_PER_L
+}
+
 pub struct Store {
     pub(crate) db: Connection,
 }
@@ -266,8 +274,7 @@ impl Store {
             .map(|(ts, kg_per_h)| {
                 let before = own.partition_point(|p| p.0 <= ts);
                 let coasting = before > 0 && own[before - 1].1 == 0.0;
-                let grams = kg_per_h / 3.6 / EXHAUST_PER_FUEL;
-                (ts, if coasting { 0.0 } else { grams / FUEL_G_PER_L })
+                (ts, litres_per_s(kg_per_h, coasting))
             })
             .collect())
     }

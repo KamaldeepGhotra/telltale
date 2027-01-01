@@ -2,9 +2,10 @@ import ActivityKit
 
 /// What the app sends to the gauges. Both sides compile this file.
 struct GaugeAttributes: ActivityAttributes {
-    /// `nil` means not known right now.
     struct ContentState: Codable, Hashable {
-        var coolantC: Double?
-        var boostBar: Double?
+        var choice: GaugeChoice
+        /// `nil` means not known right now.
+        var left: Double?
+        var right: Double?
     }
 }
