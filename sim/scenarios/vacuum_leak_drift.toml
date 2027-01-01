@@ -1,0 +1,47 @@
+# A growing air leak. It matters most at idle, where the engine draws little air. 35 days.
+
+vin = "SIMULATEDJETTA001" # deliberately not a real VIN
+ambient_c = 4.0
+start_coolant_c = 4.0
+fuel_level_pct = 77.0
+resting_v = 12.6
+crank_dip_v = 2.6
+adapter_offset_v = -0.76
+
+[change]
+from_day = 10
+until_day = 31
+idle_trim_pct = 12.0
+raised_trim_pct = 5.0
+
+[[phases]] # warm-up at idle
+duration_s = 60
+speed_kmh = 0
+
+[[phases]] # residential
+duration_s = 180
+speed_kmh = 40
+
+[[phases]] # traffic light
+duration_s = 45
+speed_kmh = 0
+
+[[phases]] # main road
+duration_s = 240
+speed_kmh = 60
+
+[[phases]] # traffic light
+duration_s = 40
+speed_kmh = 0
+
+[[phases]] # highway
+duration_s = 420
+speed_kmh = 100
+
+[[phases]] # city
+duration_s = 170
+speed_kmh = 45
+
+[[phases]] # park
+duration_s = 45
+speed_kmh = 0

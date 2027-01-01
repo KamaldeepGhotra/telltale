@@ -1,8 +1,8 @@
 //! Fills a database with simulated days of driving, in seconds, using the real logger.
 //!
-//! Usage: fast-forward <days> <new-file.sqlite>
+//! Usage: fast-forward <days> <new-file.sqlite> [scenario.toml]
 //!
-//! Every day has the same commute at 8:00 and 17:00. Only the clock and the adapter are simulated.
+//! Every day has the same commute at 8:00 and 17:00. A scenario can change the car and the weather. Only the clock and the adapter are simulated.
 
 use logger::rules::Rules;
 use logger::store::Store;
@@ -66,15 +66,20 @@ impl Transport for Direct {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [days, path] = &args[..] else {
-        return Err("usage: fast-forward <days> <new-file.sqlite>".into());
+    let (days, path, scenario) = match &args[..] {
+        [days, path] => (days, path, None),
+        [days, path, scenario] => (days, path, Some(scenario)),
+        _ => return Err("usage: fast-forward <days> <new-file.sqlite> [scenario.toml]".into()),
     };
     let days: u32 = days.parse()?;
     if Path::new(path).exists() {
         return Err(format!("{path} already exists").into());
     }
-    let text = include_str!("../../../sim/scenarios/normal_commute.toml");
-    let scenario = Scenario::parse(text)?;
+    let text = match scenario {
+        Some(file) => std::fs::read_to_string(file)?,
+        None => include_str!("../../../sim/scenarios/normal_commute.toml").to_string(),
+    };
+    let scenario = Scenario::parse(&text)?;
     let mut store = Store::open(Path::new(path))?;
     let mut longest = 0.0_f64;
     for day in 0..days {
@@ -83,7 +88,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let now = Rc::new(Cell::new(key_on));
             let after_switch_off = Rc::default();
             let car = Direct {
-                elm: Elm327::new(Vehicle::new(scenario.clone())),
+                elm: Elm327::new(Vehicle::new(scenario.on_day(day))),
                 now: Rc::clone(&now),
                 key_on,
                 after_switch_off: Rc::clone(&after_switch_off),

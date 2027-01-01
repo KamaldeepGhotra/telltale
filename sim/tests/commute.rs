@@ -103,3 +103,52 @@ fn a_scenario_with_a_misspelled_setting_is_refused() {
     let text = include_str!("../scenarios/normal_commute.toml").replace("ambient_c", "ambient");
     assert!(Scenario::parse(&text).is_err());
 }
+
+#[test]
+fn a_scenario_without_change_is_the_same_every_day() {
+    let text = include_str!("../scenarios/normal_commute.toml");
+    let scenario = Scenario::parse(text).unwrap();
+    for day in [0, 7, 90] {
+        assert_eq!(scenario.on_day(day), scenario);
+    }
+}
+
+#[test]
+fn a_change_grows_in_a_straight_line() {
+    let text = include_str!("../scenarios/vacuum_leak_drift.toml");
+    let scenario = Scenario::parse(text).unwrap();
+    let trim = |day| scenario.on_day(day).faults.idle_trim_pct;
+    assert_eq!((trim(0), trim(10)), (0.0, 0.0));
+    assert!((trim(17) - 4.0).abs() < 1e-9, "{}", trim(17));
+    assert_eq!((trim(31), trim(60)), (12.0, 12.0));
+
+    let text = include_str!("../scenarios/thermostat_stuck_open.toml");
+    let scenario = Scenario::parse(text).unwrap();
+    let loss = |day| scenario.on_day(day).faults.warm_up_loss_pct;
+    assert_eq!((loss(9), loss(10)), (0.0, 28.6), "at once");
+
+    let text = include_str!("../scenarios/healthy_seasons.toml");
+    let scenario = Scenario::parse(text).unwrap();
+    for (day, celsius) in [(0, 15.0), (89, -15.0)] {
+        let car = scenario.on_day(day);
+        assert!((car.ambient_c - celsius).abs() <= 3.0);
+        assert_eq!(car.start_coolant_c, car.ambient_c, "stood all night");
+    }
+}
+
+#[test]
+fn a_lossy_thermostat_slows_the_warm_up_by_its_share() {
+    let text = include_str!("../scenarios/thermostat_stuck_open.toml");
+    let scenario = Scenario::parse(text).unwrap();
+    let seconds = |day| {
+        let mut car = Vehicle::new(scenario.on_day(day));
+        // Equal weather, so that only the fault differs.
+        car.scenario.ambient_c = 4.0;
+        car.coolant_c = 4.0;
+        (1..2000).find(|t| {
+            car.advance_to(f64::from(*t));
+            car.coolant_c >= 30.0
+        })
+    };
+    assert!(seconds(10) > seconds(9), "{:?}", (seconds(10), seconds(9)));
+}

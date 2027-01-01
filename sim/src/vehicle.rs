@@ -10,8 +10,9 @@ const THERMOSTAT_C: f64 = 90.0;
 const TANK_L: f64 = 50.0;
 const FUEL_G_PER_L: f64 = 745.0;
 const IDLE_LOAD_PCT: f64 = 21.0;
+const WEATHER_C: f64 = 3.0;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
     pub vin: String,
@@ -25,10 +26,29 @@ pub struct Scenario {
     pub phases: Vec<Phase>,
     #[serde(default)]
     pub faults: Faults,
+    pub change: Option<Change>,
+}
+
+/// What slowly becomes different over many days. Each value is what it reaches on the last day.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    pub from_day: u32,
+    /// The same as `from_day` if it happens at once.
+    pub until_day: u32,
+    pub ambient_c: Option<f64>,
+    #[serde(default)]
+    pub idle_trim_pct: f64,
+    #[serde(default)]
+    pub raised_trim_pct: f64,
+    #[serde(default)]
+    pub idle_hunt_rpm: f64,
+    #[serde(default)]
+    pub warm_up_loss_pct: f64,
 }
 
 /// What is wrong with the car. Nothing, unless the scenario says so.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Faults {
     pub stored: Vec<String>,
@@ -48,9 +68,13 @@ pub struct Faults {
     pub boost_loss_pct: f64,
     /// Voltage with the engine running. 14.5 if not given.
     pub charging_v: Option<f64>,
+    /// How far the engine speed swings up and down at idle, on top of the usual 5 rpm.
+    pub idle_hunt_rpm: f64,
+    /// Share of the engine's heat that an open thermostat lets escape.
+    pub warm_up_loss_pct: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase {
     pub duration_s: f64,
@@ -62,6 +86,33 @@ pub struct Phase {
 impl Scenario {
     pub fn parse(text: &str) -> Result<Self, String> {
         toml::from_str(text).map_err(|e| e.to_string())
+    }
+
+    /// The car and the weather on one day. Without a `change`, every day is the same.
+    pub fn on_day(&self, day: u32) -> Self {
+        let mut car = self.clone();
+        let Some(change) = &self.change else {
+            return car;
+        };
+        let share = if day >= change.until_day {
+            1.0
+        } else if day <= change.from_day {
+            0.0
+        } else {
+            let passed = f64::from(day - change.from_day);
+            passed / f64::from(change.until_day - change.from_day)
+        };
+        let moved = |from: f64, to: f64| from + (to - from) * share;
+        car.ambient_c = moved(self.ambient_c, change.ambient_c.unwrap_or(self.ambient_c));
+        // Warmer and colder days, the same in every run.
+        car.ambient_c += WEATHER_C * (f64::from(day) * 2.4).sin();
+        car.start_coolant_c += car.ambient_c - self.ambient_c;
+        let f = &mut car.faults;
+        f.idle_trim_pct = moved(f.idle_trim_pct, change.idle_trim_pct);
+        f.raised_trim_pct = moved(f.raised_trim_pct, change.raised_trim_pct);
+        f.idle_hunt_rpm = moved(f.idle_hunt_rpm, change.idle_hunt_rpm);
+        f.warm_up_loss_pct = moved(f.warm_up_loss_pct, change.warm_up_loss_pct);
+        car
     }
 }
 
@@ -167,7 +218,8 @@ impl Vehicle {
         let acceleration = (change / STEP_S).max(0.0);
 
         let cold_idle = 4.0 * (20.0 - self.coolant_c).max(0.0);
-        let idle_rpm = 750.0 + cold_idle + 5.0 * (t * 1.7).sin();
+        let swing = 5.0 + self.scenario.faults.idle_hunt_rpm;
+        let idle_rpm = 750.0 + cold_idle + swing * (t * 1.7).sin();
         let driven_rpm = self.speed_kmh * rpm_per_kmh(self.speed_kmh);
         self.rpm = idle_rpm.max(driven_rpm).max(held_rpm.unwrap_or(0.0));
         self.load_pct =
@@ -178,7 +230,8 @@ impl Vehicle {
         self.voltage = self.scenario.faults.charging_v.unwrap_or(14.5);
 
         // Burning fuel heats the coolant. The thermostat stops it at its opening temperature.
-        let heating = 0.15 * self.fuel_rate_gs;
+        let kept = 1.0 - self.scenario.faults.warm_up_loss_pct / 100.0;
+        let heating = 0.15 * self.fuel_rate_gs * kept;
         let cooling = 0.0003 * (self.coolant_c - self.scenario.ambient_c);
         self.coolant_c = (self.coolant_c + (heating - cooling) * STEP_S).min(THERMOSTAT_C);
 
