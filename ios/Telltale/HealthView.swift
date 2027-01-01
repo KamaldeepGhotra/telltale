@@ -57,8 +57,8 @@ struct HealthView: View {
                 }
             }
             .navigationTitle("Health")
-            .onAppear(perform: load)
-            .refreshable { load() }
+            .onAppear { Task { await load() } }
+            .refreshable { await load() }
         }
     }
 
@@ -79,12 +79,16 @@ struct HealthView: View {
         return "\(seen) Last scan: \(date(ts)).\(old ? " Time for a new one." : "")"
     }
 
-    private func load() {
+    /// New drives are measured here first, so it must not hold up the screen.
+    private func load() async {
+        let path = Database.path
         do {
-            let history = try History.open(database: Database.path)
-            overview = try history.overview(now: Date.now.timeIntervalSince1970)
+            var (overview, health) = try await Task.detached {
+                let history = try History.open(database: path)
+                return (try history.overview(now: Date.now.timeIntervalSince1970), try history.health())
+            }.value
             if let findings = overview?.findings { overview?.findings = findings.readable }
-            health = try history.health()
+            (self.overview, self.health) = (overview, health)
             problem = nil
         } catch {
             problem = error.localizedDescription

@@ -291,6 +291,24 @@ final class TelltaleTests: XCTestCase {
         XCTAssertNil([DriveSummary]().per100Km)
     }
 
+    func testWearStartsLearningWithTheFirstDriveAndCanStartAgain() async throws {
+        let history = try History.open(database: database)
+        XCTAssertNil(try history.wear(), "no car yet")
+        XCTAssertFalse(try history.learnAgain(now: 1))
+
+        let link = FakeLink()
+        link.reply = car
+        let drive = Drive(database: database)
+        drive.start(over: link)
+        try await wait("live values") { drive.live.speedKmh == 50 }
+        drive.stop()
+        try await wait("saved") { !drive.active }
+        XCTAssertNil(try XCTUnwrap(history.wear()).since)
+        XCTAssertTrue(try history.learnAgain(now: 5))
+        XCTAssertEqual(try history.wear()?.since, 5)
+        XCTAssertEqual(try history.trips().count, 1)
+    }
+
     func testThinningAChartKeepsSpikes() {
         var points = (0..<10_000).map { Point(ts: Double($0), value: 1) }
         points[4321].value = 99

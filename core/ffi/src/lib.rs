@@ -520,6 +520,30 @@ pub struct Insights {
     pub findings: Vec<Finding>,
 }
 
+/// Everything between these two is normal for the car.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NormalBand {
+    pub low: f64,
+    pub high: f64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WearSignal {
+    pub name: String,
+    pub unit: String,
+    pub finding: Finding,
+    /// One value per drive, oldest first.
+    pub points: Vec<Point>,
+    pub normal: Option<NormalBand>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Wear {
+    pub signals: Vec<WearSignal>,
+    /// When the owner last let the app learn again.
+    pub since: Option<f64>,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FillUp {
     pub id: i64,
@@ -726,6 +750,40 @@ impl History {
             price: found.price,
             findings: translate(found.findings),
         }))
+    }
+
+    /// What is normal for the car that was connected last, and what has moved away from it.
+    pub fn wear(&self) -> Result<Option<Wear>, HistoryError> {
+        let mut store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(None);
+        };
+        let found = scan::wear(&mut store, car)?;
+        let signals = found.signals.into_iter().map(|s| WearSignal {
+            name: s.name.to_string(),
+            unit: s.unit.to_string(),
+            finding: translate_one(s.finding),
+            points: s
+                .points
+                .into_iter()
+                .map(|(ts, value)| Point { ts, value })
+                .collect(),
+            normal: s.normal.map(|(low, high)| NormalBand { low, high }),
+        });
+        Ok(Some(Wear {
+            signals: signals.collect(),
+            since: Some(found.since).filter(|since| *since > 0.0),
+        }))
+    }
+
+    /// Learns from new drives only, such as after a repair. Returns false if no car was ever connected.
+    pub fn learn_again(&self, now: f64) -> Result<bool, HistoryError> {
+        let mut store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(false);
+        };
+        store.learn_again(car, now)?;
+        Ok(true)
     }
 
     /// Newest first.

@@ -4,6 +4,7 @@ import SwiftUI
 /// How the car is driven and what that costs, from the drives of the last 30 days.
 struct InsightsView: View {
     @State private var insights: Insights?
+    @State private var wear: Wear?
     @State private var problem: String?
 
     var body: some View {
@@ -24,6 +25,9 @@ struct InsightsView: View {
                     } footer: {
                         Text("Counted from your recorded drives, on this phone only.")
                     }
+                }
+                if let wear, insights != nil {
+                    WearSection(wear: wear) { Task { await learnAgain() } }
                 }
                 if insights != nil {
                     Section {
@@ -94,13 +98,23 @@ struct InsightsView: View {
     private func load() async {
         let path = Database.path
         do {
-            insights = try await Task.detached {
-                try History.open(database: path).insights(now: Date.now.timeIntervalSince1970)
+            (insights, wear) = try await Task.detached {
+                let history = try History.open(database: path)
+                return (try history.insights(now: Date.now.timeIntervalSince1970), try history.wear())
             }.value
             problem = nil
         } catch {
             problem = error.localizedDescription
         }
+    }
+
+    private func learnAgain() async {
+        do {
+            _ = try History.open(database: Database.path).learnAgain(now: Date.now.timeIntervalSince1970)
+        } catch {
+            problem = error.localizedDescription
+        }
+        await load()
     }
 }
 

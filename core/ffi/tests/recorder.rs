@@ -254,3 +254,41 @@ fn after_a_drive_the_check_and_the_service_list_are_ready() {
         .remove(0);
     assert_eq!((first.item, first.due), (oil, Due::Overdue));
 }
+
+#[test]
+fn wear_is_learned_from_recorded_drives_and_can_start_again() {
+    let path = new_file("wear.sqlite");
+    let recorder = Recorder::start(path.clone());
+    let phone = carry(&recorder, 400.0);
+    wait_for(&recorder, DriveState::Ended);
+    phone.join().unwrap();
+    let history = History::open(path.clone()).unwrap();
+    // The simulated drive takes only seconds, too short to measure anything.
+    assert!(history.wear().unwrap().unwrap().signals.is_empty());
+    let trip = history.trips().unwrap()[0].id;
+    let mut store = logger::store::Store::open_alongside(path.as_ref()).unwrap();
+    store
+        .save_features(trip, scan::features::VERSION, &[("charging", 14.6)])
+        .unwrap();
+    let wear = history.wear().unwrap().unwrap();
+    assert_eq!(wear.since, None, "never started again");
+    let charging = &wear.signals[0];
+    assert_eq!(charging.name, "Charging voltage");
+    assert_eq!(charging.finding.title, "Learning: 1 of 10 drives");
+    assert_eq!(charging.points.len(), 1);
+    assert!(charging.normal.is_none());
+
+    let now = history.trips().unwrap()[0].start_ts + 1.0;
+    assert!(history.learn_again(now).unwrap());
+    let wear = history.wear().unwrap().unwrap();
+    assert!(wear.signals.is_empty());
+    assert_eq!(wear.since, Some(now));
+    assert_eq!(history.trips().unwrap().len(), 1, "no drive is deleted");
+}
+
+#[test]
+fn wear_of_an_unknown_car_is_nothing() {
+    let history = History::open(new_file("no-wear.sqlite")).unwrap();
+    assert!(history.wear().unwrap().is_none());
+    assert!(!history.learn_again(1.0).unwrap());
+}
