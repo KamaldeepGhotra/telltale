@@ -1,4 +1,4 @@
--- `fuel_used_l` is unverified: the car's fuel rate looks too high (see docs/DECISIONS.md).
+-- `fuel_used_l` comes from the exhaust flow, because the car's own fuel rate is too high.
 -- All times are Unix seconds. Voltages in `starts` are as the adapter reads them, about 0.8 V low.
 CREATE TABLE IF NOT EXISTS vehicles (
     id INTEGER PRIMARY KEY,
@@ -121,6 +121,16 @@ CREATE TABLE IF NOT EXISTS scan_readings (
     position INTEGER NOT NULL,
     value REAL NOT NULL,
     PRIMARY KEY (scan_id, part, signal, position)
+);
+-- What the pump showed. `paid` is for the whole fill-up, in the user's own currency.
+CREATE TABLE IF NOT EXISTS fill_ups (
+    id INTEGER PRIMARY KEY,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id),
+    ts REAL NOT NULL,
+    km REAL NOT NULL,
+    litres REAL NOT NULL,
+    is_full INTEGER NOT NULL,
+    paid REAL
 );
 -- The first version read VW's own fault numbers as standard codes and did not keep the number.
 UPDATE findings SET level = 'not tested', title = 'An entry was read wrongly by an older version',

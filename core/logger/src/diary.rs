@@ -65,6 +65,25 @@ impl Store {
         Ok(ids.into_iter().filter_map(find).collect())
     }
 
+    /// Finished trips of one car that began after this time, oldest first.
+    pub fn trips_since(&self, vehicle: i64, ts: f64) -> Result<Vec<Trip>> {
+        self.db
+            .prepare(
+                "SELECT id, start_ts, end_ts, distance_km, fuel_used_l FROM trips
+                 WHERE vehicle_id = ?1 AND start_ts > ?2 AND end_ts IS NOT NULL ORDER BY start_ts",
+            )?
+            .query_map(params![vehicle, ts], |row| {
+                Ok(Trip {
+                    id: row.get(0)?,
+                    start_ts: row.get(1)?,
+                    end_ts: row.get(2)?,
+                    distance_km: row.get(3)?,
+                    fuel_used_l: row.get(4)?,
+                })
+            })?
+            .collect()
+    }
+
     /// Id and time of the latest scan of one car.
     pub fn latest_scan(&self, vehicle: i64) -> Result<Option<(i64, f64)>> {
         self.scan_before(vehicle, f64::MAX)

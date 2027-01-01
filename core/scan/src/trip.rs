@@ -89,7 +89,7 @@ pub fn check_trip(store: &Store, trip: i64) -> rusqlite::Result<Vec<Finding>> {
 }
 
 /// The last value read before or at this time.
-fn at(points: &Points, time: f64) -> Option<f64> {
+pub(crate) fn at(points: &[(f64, f64)], time: f64) -> Option<f64> {
     let after = points.partition_point(|p| p.0 <= time);
     points[..after].last().map(|p| p.1)
 }

@@ -61,4 +61,11 @@ fn thirty_days_produce_a_correct_database() {
         );
         assert!((seconds - 1200.0).abs() < 2.0, "{seconds} s");
     }
+
+    // Thirty equal days of a healthy car give nothing to worry about.
+    let store = logger::store::Store::open(&path).unwrap();
+    let found = scan::insights(&store, 1, 1_798_761_600.0 + 30.0 * 86_400.0).unwrap();
+    assert_eq!(found.drives.len(), 60);
+    let fine = |f: &logger::store::Finding| f.level == logger::store::Level::Ok;
+    assert!(found.findings.iter().all(fine), "{:?}", found.findings);
 }

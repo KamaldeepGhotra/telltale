@@ -6,12 +6,14 @@
 pub mod assess;
 pub mod collect;
 pub mod compare;
+pub mod insights;
 pub mod overview;
 pub mod trip;
 
 pub use assess::{assess, measures};
 pub use collect::{Evidence, Live, Progress, Readings, collect};
 pub use compare::{Change, Comparison, compare};
+pub use insights::{Insights, insights};
 pub use overview::{Overview, battery, overview};
 pub use trip::check_trip;
 

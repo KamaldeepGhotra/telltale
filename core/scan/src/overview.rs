@@ -85,7 +85,7 @@ pub fn overview(store: &Store, vehicle: i64, now: f64) -> rusqlite::Result<Overv
             "Service",
             Level::Watch,
             title,
-            "See the Service tab.",
+            "See Service on the Health screen.",
         ));
     }
     all.sort_by_key(|f| f.level);
