@@ -7,11 +7,11 @@ It also scans a parked car once and reports what looks wrong, without needing an
 
 It is a work in progress. The app has recorded a real drive. The scan has only run against the simulator so far.
 
-| Live | A trip |
-|---|---|
-| <img src="docs/images/live.png" width="260" alt="Live screen with speed, engine speed, coolant, voltage and fuel trim"> | <img src="docs/images/trip.png" width="260" alt="Trip screen with distance and charts"> |
+| Live | A trip | A wear warning | Health |
+|---|---|---|---|
+| <img src="docs/images/live.png" width="200" alt="Live screen with speed, engine speed, coolant, voltage and fuel trim"> | <img src="docs/images/trip.png" width="200" alt="Trip screen with distance and charts"> | <img src="docs/images/warm-up.png" width="200" alt="Warm-up screen: 42 percent more fuel than normal, with a chart of each drive and the normal range"> | <img src="docs/images/health.png" width="200" alt="Health screen that says what to keep an eye on and why"> |
 
-*Screens show simulated drives.*
+*Screens show simulated drives. In the last two, the simulated thermostat got stuck open on day 10.*
 
 ## How it works
 
