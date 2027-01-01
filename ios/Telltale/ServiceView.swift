@@ -9,50 +9,49 @@ struct ServiceView: View {
     @State private var refused = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let problem { Text(problem).foregroundStyle(.red) }
-                if let list {
-                    let known = list.services.filter { $0.due != .unknown }
-                    let blank = list.services.filter { $0.due == .unknown }
-                    if let km = list.odometerKm { LabeledContent("Odometer", value: distance(km)) }
-                    if !known.isEmpty { Section("Tracked") { rows(known, list) } }
-                    Section {
-                        Toggle("Remind me", isOn: $remind)
-                    } footer: {
-                        Text(refused ? "Notifications are off for Telltale. Turn them on in Settings > Apps > Telltale." : "A notification about a month before a tracked item is due. The date for distance is estimated from how much you drive.")
-                    }
-                    Section {
-                        rows(blank, list)
-                    } header: {
-                        if !blank.isEmpty { Text("No record") }
-                    } footer: {
-                        Text("Intervals follow Volkswagen's US schedule for the Jetta. Tire rotation is a common recommendation. Your maintenance booklet may differ, and cold weather, short trips and dust call for earlier service. Items without a record are fine to leave blank. They never show as due. Tap an item to change its interval or note that it was done.")
-                    }
+        List {
+            if let problem { Text(problem).foregroundStyle(.red) }
+            if let list {
+                let known = list.services.filter { $0.due != .unknown }
+                let blank = list.services.filter { $0.due == .unknown }
+                if let km = list.odometerKm { LabeledContent("Odometer", value: distance(km)) }
+                if !known.isEmpty { Section("Tracked") { rows(known, list) } }
+                Section {
+                    Toggle("Remind me", isOn: $remind)
+                } footer: {
+                    Text(refused ? "Notifications are off for Telltale. Turn them on in Settings > Apps > Telltale." : "A notification about a month before a tracked item is due. The date for distance is estimated from how much you drive.")
+                }
+                Section {
+                    rows(blank, list)
+                } header: {
+                    if !blank.isEmpty { Text("No record") }
+                } footer: {
+                    Text("Intervals follow Volkswagen's US schedule for the Jetta. Tire rotation is a common recommendation. Your maintenance booklet may differ, and cold weather, short trips and dust call for earlier service. Items without a record are fine to leave blank. They never show as due. Tap an item to change its interval or note that it was done.")
                 }
             }
-            .overlay {
-                if list == nil, problem == nil {
-                    ContentUnavailableView("No car yet", systemImage: "wrench.and.screwdriver", description: Text("Connect to your car once. Its odometer is read each time you connect."))
+        }
+        .overlay {
+            if list == nil, problem == nil {
+                ContentUnavailableView("No car yet", systemImage: "wrench.and.screwdriver", description: Text("Connect to your car once. Its odometer is read each time you connect."))
+            }
+        }
+        .navigationTitle("Service")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: load)
+        .refreshable { load() }
+        .onChange(of: remind) { _, on in
+            Task {
+                if on, await !Reminders.ask() {
+                    remind = false
+                    refused = true
+                } else if on {
+                    refused = false
                 }
+                await Reminders.update()
             }
-            .navigationTitle("Service")
-            .onAppear(perform: load)
-            .refreshable { load() }
-            .onChange(of: remind) { _, on in
-                Task {
-                    if on, await !Reminders.ask() {
-                        remind = false
-                        refused = true
-                    } else if on {
-                        refused = false
-                    }
-                    await Reminders.update()
-                }
-            }
-            .sheet(item: $editing, onDismiss: load) { service in
-                if let list { ServiceForm(car: list.car, service: service, odometer: list.odometerKm) }
-            }
+        }
+        .sheet(item: $editing, onDismiss: load) { service in
+            if let list { ServiceForm(car: list.car, service: service, odometer: list.odometerKm) }
         }
     }
 

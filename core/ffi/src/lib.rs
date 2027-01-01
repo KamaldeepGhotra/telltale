@@ -329,7 +329,7 @@ pub struct Trip {
     /// Missing while the trip is being recorded.
     pub end_ts: Option<f64>,
     pub distance_km: Option<f64>,
-    /// Not verified: the car's fuel rate looks too high.
+    /// An estimate from the exhaust flow.
     pub fuel_used_l: Option<f64>,
 }
 
@@ -493,6 +493,45 @@ pub fn finish_interrupted_trips(database: String) -> Result<(), HistoryError> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum DriveKind {
+    /// It ended before the engine was warm.
+    Cold,
+    Town,
+    Highway,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DriveSummary {
+    pub ts: f64,
+    pub kind: DriveKind,
+    pub km: f64,
+    pub litres: Option<f64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Insights {
+    /// Of the last 30 days, oldest first.
+    pub drives: Vec<DriveSummary>,
+    /// Whether fill-ups at the pump already corrected the fuel estimate.
+    pub corrected: bool,
+    /// For one litre, at the latest fill-up with a price.
+    pub price: Option<f64>,
+    pub findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FillUp {
+    pub id: i64,
+    pub ts: f64,
+    pub km: f64,
+    pub litres: f64,
+    pub is_full: bool,
+    pub paid: Option<f64>,
+    /// Real fuel use since the last full tank.
+    pub per_100_km: Option<f64>,
+}
+
 /// Reads saved drives. Safe to use while a drive is being recorded.
 #[derive(uniffi::Object)]
 pub struct History(Mutex<Store>);
@@ -507,14 +546,19 @@ impl History {
 
     /// Newest first.
     pub fn trips(&self) -> Result<Vec<Trip>, HistoryError> {
-        let trips = self.store().trips()?.into_iter().rev();
+        let store = self.store();
+        let correction = match last_car(&store)? {
+            Some(car) => store.fuel_correction(car)?.unwrap_or(1.0),
+            None => 1.0,
+        };
+        let trips = store.trips()?.into_iter().rev();
         Ok(trips
             .map(|t| Trip {
                 id: t.id,
                 start_ts: t.start_ts,
                 end_ts: t.end_ts,
                 distance_km: t.distance_km,
-                fuel_used_l: t.fuel_used_l,
+                fuel_used_l: t.fuel_used_l.map(|l| l * correction),
             })
             .collect())
     }
@@ -657,6 +701,76 @@ impl History {
             needed: scan::overview::ENOUGH_STARTS as u32,
             verdict,
         })
+    }
+
+    /// Driving habits and fuel use of the last 30 days.
+    pub fn insights(&self, now: f64) -> Result<Option<Insights>, HistoryError> {
+        let store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(None);
+        };
+        let found = scan::insights(&store, car, now)?;
+        let drives = found.drives.into_iter().map(|d| DriveSummary {
+            ts: d.ts,
+            kind: match d.kind {
+                scan::insights::Kind::Cold => DriveKind::Cold,
+                scan::insights::Kind::Town => DriveKind::Town,
+                scan::insights::Kind::Highway => DriveKind::Highway,
+            },
+            km: d.km,
+            litres: d.litres,
+        });
+        Ok(Some(Insights {
+            drives: drives.collect(),
+            corrected: found.correction.is_some(),
+            price: found.price,
+            findings: translate(found.findings),
+        }))
+    }
+
+    /// Newest first.
+    pub fn fill_ups(&self) -> Result<Vec<FillUp>, HistoryError> {
+        let store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(Vec::new());
+        };
+        let fill_ups = store.fill_ups(car)?;
+        let tanks = logger::fuel::tanks(&fill_ups);
+        let per_100_km = |id| {
+            let tank = tanks.iter().find(|t| t.fill_up == id)?;
+            Some(tank.per_100_km())
+        };
+        let fill_ups = fill_ups.into_iter().rev().map(|f| FillUp {
+            id: f.id,
+            ts: f.ts,
+            km: f.km,
+            litres: f.litres,
+            is_full: f.is_full,
+            paid: f.paid,
+            per_100_km: per_100_km(f.id),
+        });
+        Ok(fill_ups.collect())
+    }
+
+    /// Returns false if no car was ever connected.
+    pub fn add_fill_up(
+        &self,
+        ts: f64,
+        km: f64,
+        litres: f64,
+        is_full: bool,
+        paid: Option<f64>,
+    ) -> Result<bool, HistoryError> {
+        let mut store = self.store();
+        let Some(car) = last_car(&store)? else {
+            return Ok(false);
+        };
+        store.add_fill_up(car, ts, km, litres, is_full, paid)?;
+        Ok(true)
+    }
+
+    pub fn delete_fill_up(&self, fill_up: i64) -> Result<(), HistoryError> {
+        Ok(self.store().delete_fill_up(fill_up)?)
     }
 
     /// Newest first.

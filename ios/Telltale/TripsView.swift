@@ -100,9 +100,9 @@ struct TripView: View {
         List {
             Section {
                 LabeledContent("Distance", value: "\(number(trip.distanceKm, digits: 1)) km")
-                LabeledContent("Fuel (unverified)", value: "\(number(trip.fuelUsedL, digits: 2)) L")
+                LabeledContent("Fuel (estimate)", value: "\(number(trip.fuelUsedL, digits: 2)) L")
             } footer: {
-                Text("The car's own fuel signal looks too high. Do not rely on this number yet.")
+                Text("Worked out from the exhaust flow. Fill-ups on the Insights screen make it more exact.")
             }
             if let problem { Text(problem).foregroundStyle(.red) }
             if !notes.isEmpty {

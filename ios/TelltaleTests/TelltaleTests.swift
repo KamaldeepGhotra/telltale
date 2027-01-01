@@ -186,6 +186,13 @@ final class TelltaleTests: XCTestCase {
         XCTAssertNil(finding("The idle is steady", nil).reference)
     }
 
+    func testFuelUseLeavesOutWhatWasNotMeasured() {
+        func drive(_ km: Double, _ litres: Double?) -> DriveSummary { DriveSummary(ts: 0, kind: .town, km: km, litres: litres) }
+        XCTAssertEqual([drive(10, 0.5), drive(30, 2.5), drive(50, nil)].per100Km, 7.5)
+        XCTAssertNil(drive(0.2, 0.1).per100Km, "too short to say anything")
+        XCTAssertNil([DriveSummary]().per100Km)
+    }
+
     func testThinningAChartKeepsSpikes() {
         var points = (0..<10_000).map { Point(ts: Double($0), value: 1) }
         points[4321].value = 99

@@ -16,7 +16,7 @@ struct TelltaleApp: App {
                 Tab("Live", systemImage: "gauge.with.needle") { LiveView(drive: drive, scanning: scan.active) }
                 Tab("Scan", systemImage: "stethoscope") { ScanView(scan: scan, recording: drive.active) }
                 Tab("Trips", systemImage: "road.lanes") { TripsView() }
-                Tab("Service", systemImage: "wrench.and.screwdriver") { ServiceView() }
+                Tab("Insights", systemImage: "chart.line.uptrend.xyaxis") { InsightsView() }
                 Tab("Health", systemImage: "heart.text.square") { HealthView() }
             }
             // A drive brings a new odometer reading, which can move the dates.

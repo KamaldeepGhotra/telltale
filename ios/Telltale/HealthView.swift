@@ -29,6 +29,7 @@ struct HealthView: View {
                         }
                     }
                     Section {
+                        NavigationLink { ServiceView() } label: { Label("Service", systemImage: "wrench.and.screwdriver") }
                         NavigationLink { BatteryView() } label: { Label("Battery", systemImage: "minus.plus.batteryblock") }
                         NavigationLink { NotesView() } label: { Label("Notes", systemImage: "note.text") }
                     }
