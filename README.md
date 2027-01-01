@@ -13,6 +13,9 @@ top, and everything stays on the phone.
 It records each drive, scans the parked car for faults, and compares new drives with the car's own history. Every
 warning shows its numbers, what can cause it and what to check first.
 
+While driving, two gauges of your choice show on the lock screen and are built to show in CarPlay, which is not tested
+in a car yet. An overheating engine or a new trouble code raises a warning at once.
+
 **Status, 1 January 2027:** the app has recorded four drives and run five scans on the real Jetta. It needs about 15
 drives before it can judge wear, so those warnings have only been tested in simulation. Recording that starts by itself
 is built but not yet proven on the road.
