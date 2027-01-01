@@ -12,7 +12,7 @@ const RECENT: usize = 5;
 const OFF: usize = 4;
 /// A normal that varies a lot widens the limit to this many typical deviations.
 const DEVIATIONS: f64 = 3.0;
-/// But never further than this. If the first drives differ more, something changed while learning.
+/// But never further than this. Drives that differ more have no normal to compare with.
 const WIDEST: f64 = 2.5;
 /// Turns the median distance from the middle into a standard deviation.
 const MAD_TO_SD: f64 = 1.4826;
@@ -29,6 +29,7 @@ const SAME_DRIVE_S: f64 = 300.0;
 
 const AREA: &str = "Wear";
 const NORMAL_TITLE: &str = "Normal for your car";
+const TOO_DIFFERENT: &str = "The first drives differ too much from each other.";
 const CODE_NOTE: &str = "Drives with a trouble code do not count.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -212,7 +213,11 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
     }
     let first = good.iter().map(|i| measured[*i].1);
     let normal = middle(first.clone())?;
-    let limit = widened(rule.limit, first.map(|v| (v - normal).abs()));
+    let limit = widened(rule.limit, first.clone().map(|v| (v - normal).abs()));
+    let (first_half, later_half) = (
+        first.clone().take(NORMAL_DRIVES / 2),
+        first.skip(NORMAL_DRIVES / 2),
+    );
     let (low, high) = rule.healthy;
     let evidence = if !(low..=high).contains(&normal) {
         Some(format!(
@@ -222,15 +227,15 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
             (rule.show)(low),
             (rule.show)(high)
         ))
+    } else if (middle(later_half)? - middle(first_half)?).abs() > rule.limit {
+        Some("The car changed while Telltale was learning.".to_string())
     } else if limit > rule.limit * WIDEST {
-        Some("The first drives differ too much from each other.".to_string())
+        Some(TOO_DIFFERENT.to_string())
     } else {
         None
     };
     if let Some(evidence) = evidence {
-        let unusable = finding(AREA, Level::NotTested, "Not usable as normal", evidence)
-            .advise("", "Scan the car. Learn again after a repair.");
-        return signal(unusable, None);
+        return signal(unusable(evidence), None);
     }
     let band = Some((normal - limit, normal + limit));
     let later = &measured[good[NORMAL_DRIVES - 1] + 1..];
@@ -258,6 +263,13 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
         evidence += &format!(" {} of {RECENT} are off.", higher.max(lower));
     }
     signal(verdict(advice, evidence), band)
+}
+
+fn unusable(evidence: String) -> Finding {
+    finding(AREA, Level::NotTested, "Not usable as normal", evidence).advise(
+        "",
+        "Scan the car. Then let Telltale learn again, after a repair if it needs one.",
+    )
 }
 
 fn verdict(advice: Option<Advice>, evidence: String) -> Finding {
@@ -373,7 +385,10 @@ fn warm_up(drives: &[Drive]) -> Option<Signal> {
         return signal(finding(AREA, Level::NotTested, title, note), points, None);
     }
     let distances = recent.iter().flat_map(|(_, distances)| distances);
-    let limit = widened(SLOWER_PCT, distances.copied()).min(SLOWER_PCT * WIDEST);
+    let limit = widened(SLOWER_PCT, distances.copied());
+    if limit > SLOWER_PCT * WIDEST {
+        return signal(unusable(TOO_DIFFERENT.to_string()), points, None);
+    }
     let slower = recent.iter().filter(|(p, _)| p.1 > 100.0 + limit);
     let slower = slower.count();
     let count = recent.len();

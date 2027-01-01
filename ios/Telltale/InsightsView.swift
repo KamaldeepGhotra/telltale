@@ -109,12 +109,15 @@ struct InsightsView: View {
     }
 
     private func learnAgain() async {
+        let path = Database.path
         do {
-            _ = try History.open(database: Database.path).learnAgain(now: Date.now.timeIntervalSince1970)
+            _ = try await Task.detached {
+                try History.open(database: path).learnAgain(now: Date.now.timeIntervalSince1970)
+            }.value
+            await load()
         } catch {
             problem = error.localizedDescription
         }
-        await load()
     }
 }
 

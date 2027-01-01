@@ -333,18 +333,36 @@ fn an_engine_that_no_longer_gets_hot_is_noticed() {
 
 #[test]
 fn a_change_while_learning_is_not_learned_as_normal() {
-    for (feature, before, after, later) in [
-        (TRIM, -3.0, 3.0, 9.0),
-        ("charging", 14.6, 14.0, 13.0),
-        ("idle_spread", 5.0, 20.0, 45.0),
+    for (feature, before, after) in [
+        (TRIM, -3.0, 5.0),
+        ("charging", 14.6, 13.6),
+        ("idle_spread", 5.0, 25.0),
     ] {
-        let mut car = Car::new(&format!("split-{feature}"));
-        car.drives(feature, [before; 5]);
-        car.drives(feature, [after; 5]);
-        car.drives(feature, [later; 5]);
-        let signal = car.expect(Level::NotTested, "Not usable as normal");
-        assert!(signal.finding.evidence.contains("differ too much"));
+        for good in 3..=7 {
+            let mut car = Car::new(&format!("split-{feature}-{good}"));
+            car.drives(feature, vec![before; good]);
+            car.drives(feature, vec![after; 15 - good]);
+            let signal = car.expect(Level::NotTested, "Not usable as normal");
+            assert!(signal.finding.evidence.contains("changed while"));
+        }
     }
+}
+
+#[test]
+fn drives_that_differ_wildly_are_no_normal() {
+    let mut car = Car::new("wild");
+    car.drives(
+        TRIM,
+        [-8.0, 8.0, -8.0, 8.0, 0.0].into_iter().cycle().take(15),
+    );
+    let signal = car.expect(Level::NotTested, "Not usable as normal");
+    assert!(signal.finding.evidence.contains("differ too much"));
+
+    let mut car = Car::new("wild-starts");
+    for fuel in [1.0, 1.2, 2.0, 3.0, 3.2, 3.1, 3.1, 3.1, 3.1, 3.1] {
+        car.start(0.0, fuel);
+    }
+    car.expect(Level::NotTested, "Not usable as normal");
 }
 
 #[test]

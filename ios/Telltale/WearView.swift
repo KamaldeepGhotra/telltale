@@ -91,7 +91,7 @@ extension WearSignal {
         case "Idle steadiness":
             "How far the engine speed swings while the car stands still with a warm engine. Less is better."
         case "Charging voltage":
-            "The typical voltage with the engine running."
+            "The voltage while the car charges its battery hard. At other times it lowers the voltage to save fuel, so Live often shows less. Drives of 10 minutes or more count."
         default:
             "The fuel the engine burns to get warm after a cold start, compared with your first starts at a similar temperature. 100 % is normal."
         }

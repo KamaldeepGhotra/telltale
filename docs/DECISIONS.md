@@ -66,12 +66,12 @@
 | 2027-01-01 | Do not use Apple's AccessorySetupKit yet | Since iOS 26 only apps that use it are started again after being swiped away. But once declared, Bluetooth stays off until the adapter is paired again that way, which would break the Connect button until then |
 | 2027-01-01 | Normal is the median of this car's first 10 good drives and then stays fixed | A rolling average would slowly learn a fault as normal. After a repair, "Learn again" starts over without deleting drives |
 | 2027-01-01 | Warn only if 4 of the latest 5 drives are off in the same direction | One odd drive can be chance |
-| 2027-01-01 | Limits: 4 points of fuel trim, 10 rpm of idle spread, 0.5 V, 20 % more fuel to warm up | Clearly more than the healthy drives so far differ (about 3 points, 3 rpm, 0.3 V). A noisy normal widens them, up to 2.5 times. Beyond that the first drives differ too much to learn from |
+| 2027-01-01 | Limits: 4 points of fuel trim, 10 rpm of idle spread, 0.5 V, 20 % more fuel to warm up | Clearly more than the healthy drives so far differ (about 3 points, 3 rpm, 0.3 V). A noisy normal widens them, up to 2.5 times. Beyond that the drives differ too much to learn from |
 | 2027-01-01 | Measure a warm-up in fuel per degree, not in minutes | Burned fuel makes the heat. Minutes would mostly show the traffic |
 | 2027-01-01 | Compare a warm-up only with starts within 5 °C, in both coolant and outside temperature | Cold always needs more fuel. The price: each temperature is learned separately |
 | 2027-01-01 | Judge the alternator by the highest 10 % of the voltage, on drives of 10 minutes or more | The Jetta lowers the voltage to save fuel. The median of healthy drives ranges from 13.4 to 14.8 V, the top only from 14.6 to 14.9 V |
 | 2027-01-01 | Ignore the first 5 s and last 3 s of each stop when measuring the idle | With them, one healthy drive showed a spread of 139 rpm. Without them, all show 3 to 6 |
-| 2027-01-01 | Drives with an open trouble code do not count for learning, and a normal outside healthy limits is not used | A fault must not become normal |
+| 2027-01-01 | Drives with an open trouble code do not count for learning, a normal outside healthy limits is not used, and neither is one that changed between the first and last five drives | A fault should not become normal. One that was there from the start, or began within the first two or three drives, can still be learned if it is small |
 | 2027-01-01 | Trips less than 5 minutes apart count as one drive | A lost connection cuts a drive into pieces, and one odd drive must not count five times |
 
 ## Open

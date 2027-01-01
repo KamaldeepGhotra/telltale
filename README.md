@@ -65,11 +65,13 @@ driving, twice a day:
 | Simulated fault, from day 10 | Found after |
 |---|---|
 | Thermostat stuck open, 40 % slower warm-up at once | 1 day |
-| Air leak, growing to +12 % fuel trim over 3 weeks | 9 days |
-| Idle that slowly begins to hunt, up to 40 rpm in 3 weeks | 9 days |
-| None: 90 days from 15 °C down to -15 °C | no false alarm |
+| Air leak, growing to +12 % fuel trim over 3 weeks | 8 to 10 days |
+| Idle that slowly begins to hunt, up to 40 rpm in 3 weeks | 8 to 10 days |
+| None: 90 days from 15 °C down to -15 °C | no false alarm in 5 runs |
 
-Simulated faults are simpler than real ones. This shows that the logic works, not how early a real fault is found.
+Each row was run five times with other variations between drives, about as large as on the real Jetta, and one odd
+drive in ten. A failing alternator is tested only with made-up values. Simulated faults are simpler than real ones.
+This shows that the logic works, not how early a real fault is found.
 
 More in [DECISIONS.md](docs/DECISIONS.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [SUPPORTED_PIDS.md](docs/SUPPORTED_PIDS.md).
