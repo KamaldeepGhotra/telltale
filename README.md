@@ -52,6 +52,8 @@ Every recorded drive is checked in the same way: temperature, charging, fuel mix
 in the recording. A service list uses the car's own odometer to show what is due
 and can send reminders. The Health screen sums everything up, and each scan is compared with the one before.
 
+Drives can record by themselves: iOS waits for the adapter and wakes the app when the car is near.
+
 The Insights screen shows fuel use, idling, short cold drives and hard driving over the last 30 days. Fill-ups
 typed in at the pump correct the fuel estimate.
 

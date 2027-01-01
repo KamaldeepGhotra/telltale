@@ -5,6 +5,18 @@ import UIKit
 /// Connects a link to the Rust recorder and publishes what the Live screen shows.
 @MainActor @Observable
 final class Drive {
+    enum Ending {
+        case saved
+        /// Saved, but the connection broke, perhaps in the middle of the drive.
+        case lost
+        /// The engine never ran, so there is no trip.
+        case engineOff
+        case stoppedByHand
+    }
+
+    /// Both say whether the drive was started automatically.
+    @ObservationIgnored var onRecording: (Bool) -> Void = { _ in }
+    @ObservationIgnored var onEnd: (Ending, Bool) -> Void = { _, _ in }
     private(set) var live = Drive.nothing(.ended)
     private(set) var problem: String?
     private(set) var active = false
@@ -16,22 +28,33 @@ final class Drive {
     @ObservationIgnored private var recorder: Recorder?
     /// The newest trip before this drive.
     @ObservationIgnored private var lastTrip: Int64?
+    @ObservationIgnored private var automatic = false
+    @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
     private let database: String
 
     init(database: String = Database.path) {
         self.database = database
     }
 
-    func start(over link: AdapterLink) {
+    func start(over link: AdapterLink, automatic: Bool = false) {
         guard !active else { return }
+        self.automatic = automatic
         active = true
         stopping = false
         problem = nil
-        verdict = nil
+        // An automatic try may find a parked car. The last drive is then still the news.
+        if !automatic { verdict = nil }
         live = Drive.nothing(.connecting)
         self.link = link
-        // Keeps the live numbers visible. The drive itself goes on if the phone is locked.
-        UIApplication.shared.isIdleTimerDisabled = true
+        if automatic {
+            // Time for the first questions and for saving. In between, each reply keeps the app awake.
+            background = UIApplication.shared.beginBackgroundTask { [weak self] in
+                MainActor.assumeIsolated { self?.endBackgroundTask() }
+            }
+        } else {
+            // Keeps the live numbers visible. The drive itself goes on if the phone is locked.
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
 
         link.onReady = { [weak self] in MainActor.assumeIsolated { self?.record() } }
         link.onBytes = { [weak self] bytes in MainActor.assumeIsolated { self?.recorder?.feed(bytes: bytes) } }
@@ -61,8 +84,13 @@ final class Drive {
             }
         }
         Task { [weak self] in
+            var told = false
             while let self, self.recorder === recorder {
                 self.live = recorder.live()
+                if self.live.state == .running, !told {
+                    told = true
+                    self.onRecording(self.automatic)
+                }
                 if self.live.state == .ended { return self.finish() }
                 try? await Task.sleep(for: .milliseconds(250))
             }
@@ -87,7 +115,12 @@ final class Drive {
 
     private func finish() {
         problem = problem ?? live.problem
-        if recorder != nil { verdict = try? judge() }
+        let trip = try? History.open(database: database).trips().first?.id
+        let saved = recorder != nil && trip != nil && trip != lastTrip
+        let ending: Ending = stopping ? .stoppedByHand : !saved ? .engineOff : problem != nil ? .lost : .saved
+        if saved { verdict = try? judge() }
+        // A parked car that does not answer is no problem if nobody asked.
+        if automatic, !saved { problem = nil }
         // Old numbers on screen would look like current ones.
         live = Drive.nothing(.ended)
         link?.close()
@@ -96,5 +129,13 @@ final class Drive {
         active = false
         stopping = false
         UIApplication.shared.isIdleTimerDisabled = false
+        onEnd(ending, automatic)
+        endBackgroundTask()
+    }
+
+    private func endBackgroundTask() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 }

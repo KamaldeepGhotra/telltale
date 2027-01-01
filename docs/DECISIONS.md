@@ -61,6 +61,9 @@
 | 2027-01-01 | Hard acceleration is 8 km/h per second and hard braking 9.7, held for a second | These are the limits Verizon Connect publishes for vehicle fleets (5 and 6 mph per second) |
 | 2027-01-01 | Habits never raise a warning. Only a fuel use that rose by 10 % on the same kind of drive does, unless it got 8 °C colder | A habit is not a fault |
 | 2027-01-01 | Service moved from its own tab to the Health screen | An iPhone shows five tabs. A sixth would hide two of them behind "More" |
+| 2027-01-01 | Drives can start recording by themselves. iOS waits for the known adapter, with a connection request that has no time limit | It works while the app sleeps, costs almost no phone battery and needs no location access |
+| 2027-01-01 | After finding a parked car, try every minute for 15 minutes, then every 35 | A drive often starts soon after the phone comes near. After that the adapter must get its 20 to 30 quiet minutes to fall asleep, or it would draw on the car battery. iOS counts the delay, because the app itself may be asleep |
+| 2027-01-01 | Do not use Apple's AccessorySetupKit yet | Since iOS 26 only apps that use it are started again after being swiped away. But once declared, Bluetooth stays off until the adapter is paired again that way, which would break the Connect button until then |
 
 ## Open
 

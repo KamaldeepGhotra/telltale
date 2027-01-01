@@ -8,6 +8,7 @@ protocol AdapterLink: AnyObject {
     /// The connection failed or ended. The text says why, for the screen.
     var onLost: (String) -> Void { get set }
 
+    /// On a link that is already connected, this only calls `onReady` again.
     func open()
     func send(_ bytes: Data)
     func close()

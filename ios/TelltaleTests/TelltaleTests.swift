@@ -10,7 +10,14 @@ private final class FakeLink: AdapterLink {
     var closed = false
     var reply: (String) -> String? = { _ in nil }
 
-    func open() { DispatchQueue.main.async { self.onReady() } }
+    /// Stays silent until `appear`, like an adapter that is out of reach.
+    var waits = false
+
+    func open() { if !waits { DispatchQueue.main.async { self.onReady() } } }
+    func appear() {
+        waits = false
+        onReady()
+    }
     func close() { closed = true }
     func send(_ bytes: Data) {
         let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,6 +132,97 @@ final class TelltaleTests: XCTestCase {
         XCTAssertTrue(drive.active)
         drive.stop()
         XCTAssertFalse(drive.active)
+    }
+
+    /// An automatic recorder whose adapter appears when the test says so.
+    private final class Garage {
+        var links: [(link: FakeLink, delay: TimeInterval)] = []
+        var told: [String] = []
+        let defaults = UserDefaults(suiteName: "test-\(UUID())")!
+    }
+
+    private func automatic(_ drive: Drive, _ garage: Garage) -> AutoRecord {
+        garage.defaults.set(UUID().uuidString, forKey: AutoRecord.adapterKey)
+        let auto = AutoRecord(drive: drive, defaults: garage.defaults, notify: { title, _ in garage.told.append(title) }) { _, delay in
+            let link = FakeLink()
+            link.waits = true
+            garage.links.append((link, delay))
+            return link
+        }
+        auto.set(true)
+        return auto
+    }
+
+    func testADriveIsRecordedWithoutTouchingThePhone() async throws {
+        let (drive, garage) = (Drive(database: database), Garage())
+        let auto = automatic(drive, garage)
+        XCTAssertTrue(auto.waiting)
+        XCTAssertFalse(drive.active, "waiting must not look like recording")
+
+        let link = garage.links[0].link
+        link.reply = { [unowned self, unowned drive] line in drive.live.speedKmh == nil ? self.car(line) : nil }
+        link.appear()
+        try await wait("ended") { !drive.active && auto.waiting }
+        XCTAssertEqual(garage.told, ["Recording this drive", "Drive saved"])
+        XCTAssertEqual(try History.open(database: database).trips().count, 1)
+        XCTAssertTrue(link.closed)
+        XCTAssertEqual(garage.links.map(\.delay), [0, 5], "a broken connection is taken up again at once")
+    }
+
+    func testAParkedCarIsLeftAloneQuietly() async throws {
+        let (drive, garage) = (Drive(database: database), Garage())
+        let auto = automatic(drive, garage)
+        // The adapter answers, the car sleeps.
+        let link = garage.links[0].link
+        link.reply = { [unowned self] line in line.hasPrefix("AT") ? self.car(line) : "NO DATA" }
+        link.appear()
+        try await wait("waits again") { garage.links.count == 2 }
+        XCTAssertTrue(link.closed)
+        XCTAssertNil(drive.problem)
+        XCTAssertNil(auto.problem)
+        XCTAssertTrue(garage.told.isEmpty)
+        XCTAssertEqual(garage.links[1].delay, Pace.short)
+    }
+
+    func testAutomaticRecordingMakesRoomForAScanAndCanBeTurnedOff() {
+        let (drive, garage) = (Drive(database: database), Garage())
+        let auto = automatic(drive, garage)
+        auto.scanChanged(active: true)
+        XCTAssertTrue(garage.links[0].link.closed)
+        auto.appOpened()
+        XCTAssertFalse(auto.waiting)
+        auto.scanChanged(active: false)
+        XCTAssertTrue(auto.waiting)
+        auto.set(false)
+        XCTAssertFalse(auto.waiting)
+        XCTAssertTrue(garage.links.allSatisfy(\.link.closed))
+        auto.appOpened()
+        XCTAssertFalse(auto.waiting)
+    }
+
+    func testTheAdapterMayFallAsleepNextToThePhone() {
+        var pace = Pace()
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        var tries = 0
+        while case let delay = pace.next(after: .engineOff, now: now), delay == Pace.short {
+            now += delay + 3
+            tries += 1
+        }
+        XCTAssertTrue((13...16).contains(tries), "\(tries)")
+        XCTAssertGreaterThan(Pace.long, 30 * 60, "the adapter sleeps after 20 to 30 minutes")
+        now += Pace.long
+        XCTAssertEqual(pace.next(after: .engineOff, now: now), Pace.long, "still parked next to the phone")
+        // Back after work: the engine starts within the next minutes.
+        now += 8 * 3600
+        XCTAssertEqual(pace.next(after: .engineOff, now: now), Pace.short)
+    }
+
+    func testADriveStoppedByHandIsNotStartedAgainAtOnce() {
+        var pace = Pace()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(pace.next(after: .stoppedByHand, now: now), Pace.long)
+        XCTAssertTrue(pace.stoppedByHand(now: now + 60))
+        XCTAssertFalse(pace.stoppedByHand(now: now + Pace.long))
     }
 
     func testAReminderComesAMonthAheadAndOnlyOnce() {

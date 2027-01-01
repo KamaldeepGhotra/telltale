@@ -3,6 +3,7 @@ import SwiftUI
 /// Large numbers and one button, so that a glance is enough.
 struct LiveView: View {
     let drive: Drive
+    let auto: AutoRecord
     /// The adapter takes one connection at a time.
     let scanning: Bool
 
@@ -11,7 +12,7 @@ struct LiveView: View {
             Label(status, systemImage: drive.active ? "dot.radiowaves.left.and.right" : "bolt.slash")
                 .font(.title3)
                 .foregroundStyle(drive.active ? .primary : .secondary)
-            if let problem = drive.problem {
+            if let problem = drive.problem ?? auto.problem {
                 Text(problem).foregroundStyle(.red).multilineTextAlignment(.center)
             }
             if let verdict = drive.verdict {
@@ -48,7 +49,7 @@ struct LiveView: View {
     }
 
     private var status: String {
-        guard drive.active else { return "Not connected" }
+        guard drive.active else { return auto.waiting ? "Waiting for the car" : "Not connected" }
         if drive.stopping { return "Saving" }
         return switch drive.live.state {
         case .connecting: "Connecting"
@@ -70,10 +71,21 @@ struct LiveView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.extraLarge)
                 .disabled(scanning)
+            Toggle("Record drives automatically", isOn: Binding(get: { auto.enabled }, set: turn))
+            if auto.enabled {
+                Text(auto.knowsAdapter ? "Leave Bluetooth on and do not swipe Telltale away." : "Tap Connect in the car once, so that Telltale knows your adapter.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             #if DEBUG
             Button("Use simulator") { drive.start(over: SimulatorLink()) }.disabled(scanning)
             #endif
         }
+    }
+
+    /// Without permission for notifications, drives are still recorded.
+    private func turn(_ on: Bool) {
+        auto.set(on)
+        if on { Task { _ = await Reminders.ask() } }
     }
 
     private func value(_ name: String, _ number: String, _ unit: String) -> some View {
