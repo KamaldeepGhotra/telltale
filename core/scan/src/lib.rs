@@ -48,7 +48,11 @@ pub fn scan_session<T: Transport, C: Clock>(
         &evidence.status,
     )?;
     let (findings, measures) = (assess(&evidence), measures(&evidence));
-    Ok(Some(
-        store.add_scan(vehicle, started, &findings, &measures)?,
-    ))
+    let scan = store.add_scan(vehicle, started, &findings, &measures)?;
+    for (part, live) in [("idle", &evidence.idle), ("raised", &evidence.raised)] {
+        if let Live::Done(readings) = live {
+            store.add_scan_readings(scan, part, readings)?;
+        }
+    }
+    Ok(Some(scan))
 }

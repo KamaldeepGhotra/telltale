@@ -5,7 +5,7 @@ use crate::trip::RUNNING_ABOVE_RPM;
 use protocol::decode::MonitorStatus;
 use protocol::session::CodeKind;
 use rusqlite::{Connection, OptionalExtension, Result, params};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FUEL_G_PER_L: f64 = 745.0;
@@ -445,6 +445,26 @@ impl Store {
         }
         all.commit()?;
         Ok(scan)
+    }
+
+    /// The single readings behind a report, to be able to question its verdicts later.
+    pub fn add_scan_readings(
+        &mut self,
+        scan: i64,
+        part: &str,
+        readings: &BTreeMap<&'static str, Vec<f64>>,
+    ) -> Result<()> {
+        let all = self.db.transaction()?;
+        for (signal, values) in readings {
+            for (i, value) in values.iter().enumerate() {
+                all.execute(
+                    "INSERT INTO scan_readings (scan_id, part, signal, position, value)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![scan, part, signal, i as i64, value],
+                )?;
+            }
+        }
+        all.commit()
     }
 
     /// Newest first.

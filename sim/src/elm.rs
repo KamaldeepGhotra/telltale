@@ -235,8 +235,12 @@ impl Elm327 {
         for fault in list {
             let (code, status) = fault.split_once(':').expect("a code, a colon and a status");
             let status = u8::from_str_radix(status, 16).expect("the status is a hex byte");
-            message.extend(code_bytes(code));
-            message.extend([0, status]);
+            match code.parse::<u16>() {
+                // VW's own number.
+                Ok(number) => message.extend([&[0], &number.to_be_bytes()[..]].concat()),
+                Err(_) => message.extend([&code_bytes(code)[..], &[0]].concat()),
+            }
+            message.push(status);
         }
         Some(message)
     }

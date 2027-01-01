@@ -180,7 +180,20 @@ pub struct MemoryFault {
     pub status: u8,
 }
 
+/// What the code of a fault starts with if it is VW's own number.
+const OWN_NUMBER: &str = "VW ";
+
 impl MemoryFault {
+    /// VW's own number, which says nothing without VW's list.
+    pub fn is_own_number(&self) -> bool {
+        self.code.starts_with(OWN_NUMBER)
+    }
+
+    /// Failed on this drive or the last one.
+    pub fn recent(&self) -> bool {
+        self.status & 0x04 != 0
+    }
+
     pub fn failing_now(&self) -> bool {
         self.status & 0x01 != 0
     }
@@ -191,12 +204,17 @@ impl MemoryFault {
 }
 
 /// Decodes what follows `59 02`: a byte with the supported status bits, then four bytes per fault.
-/// The third byte of a fault says how the part failed. It has no common meaning, so it is left out.
+/// VW's engine and transmission send their own fault number in the first three bytes instead of a
+/// standard code. Such a number is small, so its first byte is zero. For standard codes the third
+/// byte says how the part failed. It has no common meaning, so it is left out.
 pub fn memory_faults(data: &[u8]) -> Option<Vec<MemoryFault>> {
     let (faults, rest) = data.get(1..)?.as_chunks::<4>();
     rest.is_empty().then(|| {
-        let faults = faults.iter().map(|[a, b, _, status]| MemoryFault {
-            code: trouble_code(*a, *b),
+        let faults = faults.iter().map(|[a, b, c, status]| MemoryFault {
+            code: match a {
+                0 => format!("{OWN_NUMBER}{}", u16::from_be_bytes([*b, *c])),
+                _ => trouble_code(*a, *b),
+            },
             status: *status,
         });
         faults.collect()

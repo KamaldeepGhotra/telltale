@@ -1,5 +1,6 @@
 //! Asks the car everything a scan needs. Nothing is judged here.
 
+use crate::assess::is_steady;
 use logger::trip::RUNNING_ABOVE_RPM;
 use logger::{Clock, LogError, answered};
 use protocol::decode::{MonitorStatus, SelfTestResult};
@@ -27,6 +28,8 @@ const LIVE: [u8; 9] = [
 ];
 
 const IDLE_S: f64 = 20.0;
+const SETTLE_S: f64 = 5.0;
+const SETTLE_TRIES: usize = 6;
 const RAISED_S: f64 = 15.0;
 /// How long to wait for someone to press the accelerator.
 const RAISED_WAIT_S: f64 = 60.0;
@@ -113,6 +116,14 @@ pub fn collect<T: Transport, C: Clock>(
     }
 
     on_progress(Progress::Idle);
+    // Just after a start, or after a tap on the accelerator, the engine speed is still moving. An
+    // engine that never settles is measured anyway, because that is a finding.
+    for _ in 0..SETTLE_TRIES {
+        match live(car, supported, clock, stop, SETTLE_S, |_| {})? {
+            Live::Done(r) if !is_steady(&r) => {}
+            _ => break,
+        }
+    }
     let idle = live(car, supported, clock, stop, IDLE_S, |_| {})?;
     let raised = match &idle {
         Live::Skipped(why) => Live::Skipped(why),

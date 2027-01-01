@@ -1,6 +1,6 @@
 //! One answer to "is my car all right?", from the latest scan, the latest drives and the services.
 
-use crate::assess::{finding, median_of};
+use crate::assess::{finding, is_unconfirmed, median_of};
 use crate::trip::check_trip;
 use logger::diary::Cranking;
 use logger::maintenance::Due;
@@ -25,7 +25,9 @@ pub fn overview(store: &Store, vehicle: i64, now: f64) -> rusqlite::Result<Overv
     let mut all: Vec<Finding> = Vec::new();
     let scan = store.latest_scan(vehicle)?;
     if let Some((id, _)) = scan {
-        all.extend(store.findings(id)?.into_iter().filter(problem));
+        // Unconfirmed entries stay in the report. They are no reason to call the car faulty.
+        let found = store.findings(id)?.into_iter();
+        all.extend(found.filter(|f| problem(f) && !is_unconfirmed(f)));
     }
     // Codes are read at every connection, so they can be newer than the scan.
     for (code, kind, _) in store.open_codes(vehicle)? {

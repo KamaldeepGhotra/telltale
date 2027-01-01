@@ -31,7 +31,7 @@ idle_trim_pct = 18.0
 raised_trim_pct = 3.0
 vapour_leak = true
 charging_v = 12.4
-engine_memory = ["P0302:2F", "P0300:28", "P2421:28"]
+engine_memory = ["P0302:2F", "P0300:28", "P2421:28", "17234:20"]
 # Enough for an answer in several parts.
 abs_memory = ["C0035:2F", "U0121:28"]
 fuel_pressure_loss_pct = 30.0

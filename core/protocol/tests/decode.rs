@@ -136,6 +136,10 @@ fn reads_the_fault_memory_of_a_control_unit() {
     assert!(faults[0].confirmed() && !faults[0].failing_now());
     assert_eq!(faults[1].code, "P2421");
     assert!(faults[1].failing_now());
+    // VW's own number 0x4352, not the standard code P0043.
+    let own = decode::memory_faults(&[0xFF, 0x00, 0x43, 0x52, 0x20]).unwrap();
+    assert_eq!(own[0].code, "VW 17234");
+    assert!(own[0].is_own_number() && !own[0].confirmed() && !own[0].recent());
     assert_eq!(decode::memory_faults(&[0xFF]), Some(vec![]));
     assert_eq!(decode::memory_faults(&data[..7]), None);
     assert_eq!(decode::memory_faults(&[]), None);

@@ -94,6 +94,7 @@ fn finds_every_fault_of_the_worn_car() {
         (Level::Watch, "lean at idle, but not at higher"),
         (Level::Watch, "P0300 (engine, history)"),
         (Level::Watch, "P2421 (engine, history)"),
+        (Level::Watch, "Entry from the engine, not confirmed"),
         (Level::NotTested, "The transmission did not answer"),
         (Level::Act, "C0035 (ABS, active)"),
         (Level::Ok, "Nothing stored in the airbag"),
@@ -164,4 +165,30 @@ fn a_stopped_scan_is_not_saved() {
     let result = scan_session(s.car, &mut s.store, &s.clock, &stop, on_progress);
     assert_eq!(result.unwrap(), None);
     assert!(s.store.scans().unwrap().is_empty());
+}
+
+#[test]
+fn waits_until_the_idle_has_settled() {
+    let scenario = |revs_s: f64| {
+        let head = NORMAL.split("[[phases]]").next().unwrap();
+        let phase = |s: f64, rpm| format!("[[phases]]\nduration_s = {s:?}\nspeed_kmh = 0\n{rpm}\n");
+        let revs = phase(revs_s, "rpm = 2500");
+        format!("{head}{revs}{}", phase(600.0, ""))
+    };
+    // The first run only finds out when the idle check begins.
+    let begins = Cell::new(0.0);
+    let run = |name: &str, scenario: &str| {
+        let mut s = setup(name, scenario, 20.0, f64::MAX);
+        let (stop, clock) = (AtomicBool::new(false), s.clock.clone());
+        let on_progress = |p| {
+            if p == Progress::Idle {
+                begins.set(clock.now());
+            }
+        };
+        let id = scan_session(s.car, &mut s.store, &s.clock, &stop, on_progress);
+        s.store.findings(id.unwrap().unwrap()).unwrap()
+    };
+    run("settle1.sqlite", &scenario(600.0));
+    let found = run("settle2.sqlite", &scenario(begins.get() + 3.0));
+    assert!(!has(&found, Level::Watch, "idle is unsteady"), "{found:#?}");
 }

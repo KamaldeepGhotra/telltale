@@ -153,6 +153,13 @@ fn code_advice(code: &str) -> (&'static str, &'static str) {
     }
 }
 
+const UNCONFIRMED: &str = "not confirmed";
+
+/// An entry that the control unit itself does not call a fault.
+pub(crate) fn is_unconfirmed(f: &Finding) -> bool {
+    f.code.is_some() && f.title.contains(UNCONFIRMED)
+}
+
 /// Faults that the control units keep for the workshop. An entry can outlive its fault, so an old
 /// one is a hint and not a present fault.
 fn memory(e: &Evidence, all: &mut Vec<Finding>) {
@@ -184,16 +191,32 @@ fn memory(e: &Evidence, all: &mut Vec<Finding>) {
                 let evidence = "It happened before and is not failing now. The entry has no date.";
                 (Level::Watch, "history", evidence)
             } else {
-                (Level::Watch, "not confirmed", "Seen, but not confirmed.")
+                (
+                    Level::Watch,
+                    UNCONFIRMED,
+                    "Seen, but not confirmed as a fault.",
+                )
             };
+            let mut evidence = evidence.to_string();
+            if fault.recent() && !fault.failing_now() {
+                evidence += " It happened on this drive or the last one.";
+            }
             let (causes, check) = match module {
+                _ if fault.is_own_number() => (
+                    "Volkswagen uses its own number here, and this app has no list of what those numbers mean.",
+                    "Show the number to a workshop that has a Volkswagen diagnostic tool.",
+                ),
                 Module::Airbag => (
                     "",
                     "Leave airbag parts and their plugs to a workshop. They can go off.",
                 ),
                 _ => code_advice(&fault.code),
             };
-            let title = format!("{} ({name}, {state})", fault.code);
+            let title = if fault.is_own_number() {
+                format!("Entry from the {name}, {state}")
+            } else {
+                format!("{} ({name}, {state})", fault.code)
+            };
             all.push(Finding {
                 code: Some(fault.code.clone()),
                 ..finding(AREA, level, title, evidence).advise(causes, check)
@@ -569,13 +592,24 @@ fn cooling(e: &Evidence, idle: &Readings, all: &mut Vec<Finding>) -> bool {
     !cold
 }
 
+fn mean_and_spread(values: &[f64]) -> (f64, f64) {
+    let count = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / count;
+    let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / count;
+    (mean, variance.sqrt())
+}
+
+pub(crate) fn is_steady(readings: &Readings) -> bool {
+    mean_and_spread(&readings["engine speed"]).1 <= ROUGH_IDLE_RPM
+}
+
 fn steadiness(idle: &Readings, all: &mut Vec<Finding>) {
     const AREA: &str = "Idle";
     let speeds = &idle["engine speed"];
-    let mean = speeds.iter().sum::<f64>() / speeds.len() as f64;
-    let variance = speeds.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / speeds.len() as f64;
-    let spread = variance.sqrt();
-    let evidence = format!("{mean:.0} rpm, varying by about {spread:.0}.");
+    let (mean, spread) = mean_and_spread(speeds);
+    let lowest = speeds.iter().copied().fold(f64::MAX, f64::min);
+    let highest = speeds.iter().copied().fold(f64::MIN, f64::max);
+    let evidence = format!("{mean:.0} rpm on average, between {lowest:.0} and {highest:.0}.");
     all.push(if spread > ROUGH_IDLE_RPM {
         finding(AREA, Level::Watch, "The idle is unsteady", evidence).advise(
             "Misfires, an air leak or a dirty throttle body can cause this. So can the air conditioning switching on and off.",

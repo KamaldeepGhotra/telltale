@@ -113,3 +113,16 @@ CREATE TABLE IF NOT EXISTS notes (
     ts REAL NOT NULL,
     text TEXT NOT NULL
 );
+-- In the order they were read. `part` is idle or raised.
+CREATE TABLE IF NOT EXISTS scan_readings (
+    scan_id INTEGER NOT NULL REFERENCES scans(id),
+    part TEXT NOT NULL,
+    signal TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (scan_id, part, signal, position)
+);
+-- The first version read VW's own fault numbers as standard codes and did not keep the number.
+UPDATE findings SET level = 'not tested', title = 'An entry was read wrongly by an older version',
+    evidence = 'Scan again to see it correctly.', causes = '', check_first = '', code = NULL
+WHERE area = 'VW fault memory' AND code LIKE 'P00%';
