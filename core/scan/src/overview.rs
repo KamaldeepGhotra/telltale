@@ -1,6 +1,7 @@
 //! One answer to "is my car all right?", from the latest scan, the latest drives and the services.
 
 use crate::assess::{finding, is_unconfirmed, median_of};
+use crate::baseline::wear;
 use crate::trip::check_trip;
 use logger::diary::Cranking;
 use logger::maintenance::Due;
@@ -20,7 +21,7 @@ pub struct Overview {
     pub drives: usize,
 }
 
-pub fn overview(store: &Store, vehicle: i64, now: f64) -> rusqlite::Result<Overview> {
+pub fn overview(store: &mut Store, vehicle: i64, now: f64) -> rusqlite::Result<Overview> {
     let problem = |f: &Finding| f.level <= Level::Watch;
     let mut all: Vec<Finding> = Vec::new();
     let scan = store.latest_scan(vehicle)?;
@@ -74,6 +75,8 @@ pub fn overview(store: &Store, vehicle: i64, now: f64) -> rusqlite::Result<Overv
     if let Some(f) = battery(&store.crankings(vehicle)?).filter(problem) {
         all.push(f);
     }
+    let worn = wear(store, vehicle)?.signals.into_iter();
+    all.extend(worn.map(|s| s.finding).filter(problem));
     for s in store.maintenance(vehicle, now)? {
         let state = match s.due {
             Due::Overdue => "overdue",

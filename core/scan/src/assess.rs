@@ -12,12 +12,12 @@ pub(crate) const WARM_C: f64 = 75.0;
 const HOT_C: f64 = 112.0;
 /// A thermostat that works has the engine warm by then, even in winter.
 const WARM_AFTER_S: f64 = 1200.0;
-const TRIM_WATCH_PCT: f64 = 10.0;
+pub(crate) const TRIM_WATCH_PCT: f64 = 10.0;
 const TRIM_ACT_PCT: f64 = 20.0;
 /// Modern cars lower the charging voltage on purpose to save fuel. Our Jetta went down to 13.1 V.
-const CHARGING_LOW_V: f64 = 12.8;
-const CHARGING_HIGH_V: f64 = 15.2;
-const ROUGH_IDLE_RPM: f64 = 50.0;
+pub(crate) const CHARGING_LOW_V: f64 = 12.8;
+pub(crate) const CHARGING_HIGH_V: f64 = 15.2;
+pub(crate) const ROUGH_IDLE_RPM: f64 = 50.0;
 /// A cold engine idles faster than a warm one, but not this fast.
 const FASTEST_IDLE_RPM: f64 = 1600.0;
 const MISFIRES_WATCH: u16 = 20;

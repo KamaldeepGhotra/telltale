@@ -642,11 +642,11 @@ impl History {
 
     /// One answer from everything known about the car that was connected last.
     pub fn overview(&self, now: f64) -> Result<Option<Overview>, HistoryError> {
-        let store = self.store();
+        let mut store = self.store();
         let Some(car) = last_car(&store)? else {
             return Ok(None);
         };
-        let o = scan::overview(&store, car, now)?;
+        let o = scan::overview(&mut store, car, now)?;
         Ok(Some(Overview {
             level: level(o.level),
             findings: translate(o.findings),

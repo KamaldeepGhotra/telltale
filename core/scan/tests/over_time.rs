@@ -89,25 +89,28 @@ fn two_cars_are_never_compared() {
 #[test]
 fn the_overview_is_only_good_if_something_was_checked() {
     let (mut store, car) = car("overview");
-    assert_eq!(overview(&store, car, 0.0).unwrap().level, Level::NotTested);
+    assert_eq!(
+        overview(&mut store, car, 0.0).unwrap().level,
+        Level::NotTested
+    );
     let fine = [
         line("Idle", Level::Ok, "Steady", None),
         line("X", Level::NotTested, "Y", None),
     ];
     store.add_scan(car, 1.0, &fine, &[]).unwrap();
-    let good = overview(&store, car, 0.0).unwrap();
+    let good = overview(&mut store, car, 0.0).unwrap();
     assert!(good.level == Level::Ok && good.findings.is_empty());
 
     // An overdue service, and a newer scan with a fault.
     store.add_service(car, "Brake fluid", 0.0, None).unwrap();
-    let late = overview(&store, car, 100_000_000.0).unwrap();
+    let late = overview(&mut store, car, 100_000_000.0).unwrap();
     assert_eq!(
         (late.level, &late.findings[0].title[..]),
         (Level::Watch, "Brake fluid: overdue")
     );
     let bad = [line("Charging", Level::Act, "Not charged", None)];
     store.add_scan(car, 2.0, &bad, &[]).unwrap();
-    assert_eq!(overview(&store, car, 0.0).unwrap().level, Level::Act);
+    assert_eq!(overview(&mut store, car, 0.0).unwrap().level, Level::Act);
 }
 
 #[test]

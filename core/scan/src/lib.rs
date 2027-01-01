@@ -4,6 +4,7 @@
 //! be tested without a car.
 
 pub mod assess;
+pub mod baseline;
 pub mod collect;
 pub mod compare;
 pub mod features;
@@ -12,6 +13,7 @@ pub mod overview;
 pub mod trip;
 
 pub use assess::{assess, measures};
+pub use baseline::{Wear, wear};
 pub use collect::{Evidence, Live, Progress, Readings, collect};
 pub use compare::{Change, Comparison, compare};
 pub use insights::{Insights, insights};
