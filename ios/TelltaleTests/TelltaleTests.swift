@@ -96,6 +96,22 @@ final class TelltaleTests: XCTestCase {
         XCTAssertEqual(live.value(of: .coolant), 90, "changes slowly")
     }
 
+    func testAnOverheatingEngineIsReportedOnceWhileDriving() async throws {
+        let link = FakeLink()
+        // 120 °C
+        link.reply = { [unowned self] line in line == "0105" ? "4105A0" : self.car(line) }
+        let drive = Drive(database: database)
+        var told: [String] = []
+        drive.onWarning = { told.append($0.title) }
+        drive.start(over: link)
+        for _ in 0..<1000 where told.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        // Time for a second, wrong one.
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(told, ["The engine is too hot"])
+        drive.stop()
+        try await wait("saved") { !drive.active }
+    }
+
     func testTheChosenGaugesAreRemembered() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "\(UUID())"))
         XCTAssertEqual(GaugeChoice.load(from: defaults), GaugeChoice(left: .coolant, right: .boost, look: .ring))

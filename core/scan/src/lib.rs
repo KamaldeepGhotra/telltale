@@ -18,7 +18,7 @@ pub use collect::{Evidence, Live, Progress, Readings, collect};
 pub use compare::{Change, Comparison, compare};
 pub use insights::{Insights, insights};
 pub use overview::{Overview, battery, overview};
-pub use trip::check_trip;
+pub use trip::{Highlights, check_trip, highlights};
 
 use logger::store::Store;
 use logger::{Clock, LogError, identify};

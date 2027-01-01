@@ -18,7 +18,7 @@ enum CarGauge: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .speed: "Speed"
         case .rpm: "Engine"
-        case .fuelLevel: "Fuel"
+        case .fuelLevel: "Fuel level"
         case .coolant: "Coolant"
         case .battery: "Voltage"
         case .boost: "Boost"

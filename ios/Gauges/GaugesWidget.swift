@@ -5,7 +5,7 @@ import WidgetKit
 struct GaugesWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: GaugeAttributes.self) { context in
-            GaugePair(context).frame(maxHeight: 110).padding(8)
+            GaugePair(context).frame(maxHeight: 110).padding(10)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) { GaugePair(context).frame(height: 90) }

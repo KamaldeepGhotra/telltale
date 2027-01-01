@@ -83,6 +83,7 @@ struct TripView: View {
     @State private var series: [Series] = []
     @State private var findings: [Finding] = []
     @State private var notes: [Note] = []
+    @State private var highlights: Highlights?
     @State private var problem: String?
 
     /// Names as the Rust core stores them, with the title to show.
@@ -101,10 +102,25 @@ struct TripView: View {
             Section {
                 LabeledContent("Distance", value: "\(number(trip.distanceKm, digits: 1)) km")
                 LabeledContent("Fuel (estimate)", value: "\(number(trip.fuelUsedL, digits: 2)) L")
+                // Moving the car a few metres says nothing about its fuel use.
+                if let km = trip.distanceKm, km >= 1, let litres = trip.fuelUsedL {
+                    LabeledContent("Fuel use", value: "\(number(litres / km * 100, digits: 1)) L/100 km")
+                }
             } footer: {
                 Text("Worked out from the exhaust flow. Fill-ups on the Insights screen make it more exact.")
             }
             if let problem { Text(problem).foregroundStyle(.red) }
+            if let highlights {
+                Section("Highlights") {
+                    row("Top speed", highlights.topSpeedKmh, 0, "km/h")
+                    LabeledContent("Moving", value: "\(number(highlights.movingS / 60)) min")
+                    LabeledContent("Standing still", value: "\(number(highlights.standingS / 60)) min")
+                    // A gentle drive never needs the turbo.
+                    row("Peak boost", highlights.peakBoostBar.flatMap { $0 > 0 ? $0 : nil }, 1, "bar")
+                    row("Peak torque", highlights.peakTorqueNm, 0, "Nm")
+                    row("Peak power", highlights.peakPowerHp, 0, "hp")
+                }
+            }
             if !notes.isEmpty {
                 Section("Notes") { ForEach(notes, id: \.id) { Text($0.text) } }
             }
@@ -139,6 +155,7 @@ struct TripView: View {
             do {
                 let history = try History.open(database: Database.path)
                 if trip.endTs != nil { findings = try history.checkTrip(trip: trip.id) }
+                if trip.endTs != nil { highlights = try history.highlights(trip: trip.id) }
                 notes = try history.notes().filter { $0.trip == trip.id }
                 series = try signals.compactMap { signal, title in
                     let points = thin(try history.samples(trip: trip.id, signal: signal))
@@ -148,6 +165,11 @@ struct TripView: View {
                 problem = error.localizedDescription
             }
         }
+    }
+
+    /// Nothing for what this drive did not record.
+    @ViewBuilder private func row(_ name: String, _ value: Double?, _ digits: Int, _ unit: String) -> some View {
+        if let value { LabeledContent(name, value: "\(number(value, digits: digits)) \(unit)") }
     }
 }
 

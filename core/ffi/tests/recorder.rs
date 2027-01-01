@@ -72,6 +72,10 @@ fn a_drive_is_recorded_until_switch_off_and_shown_afterwards() {
         .samples(trips[0].id, "vehicle speed".to_string())
         .unwrap();
     assert!(speeds.len() > 2 && speeds.is_sorted_by(|a, b| a.ts <= b.ts));
+    let best = history.highlights(trips[0].id).unwrap();
+    assert!(best.top_speed_kmh.unwrap() > 20.0 && best.moving_s > 0.0);
+    assert!(best.peak_power_hp.unwrap() > 1.0 && best.peak_torque_nm.unwrap() < 300.0);
+
     let copy = new_file("copy.sqlite");
     history.back_up(copy.clone()).unwrap();
     assert!(history.back_up(copy.clone()).is_err(), "never overwrites");

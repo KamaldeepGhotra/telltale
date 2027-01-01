@@ -1,7 +1,7 @@
 //! Checks of finished drives, on made-up samples.
 
 use logger::store::{Finding, Level, NewTrip, Sample, Store};
-use scan::check_trip;
+use scan::{check_trip, highlights};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -83,6 +83,46 @@ fn expect(name: &str, d: &Drive, level: Level, title: &str) {
         .iter()
         .any(|f| f.level == level && f.title.contains(title));
     assert!(found, "{title}: {all:#?}");
+}
+
+#[test]
+fn highlights_come_from_the_samples() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("trip-highlights.sqlite");
+    let _ = std::fs::remove_file(&path);
+    let mut store = Store::open(&path).unwrap();
+    let car = store
+        .add_vehicle("TEST", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let start = NewTrip {
+        start_ts: 0.0,
+        start_coolant_c: None,
+        ambient_c: None,
+    };
+    let trip = store.begin_trip(car, &start).unwrap();
+    assert_eq!(highlights(&store, trip).unwrap(), Default::default());
+    let all = [
+        (0.0, "reference torque", 250.0),
+        (0.0, "barometric pressure", 98.0),
+        (0.0, "vehicle speed", 0.0),
+        (10.0, "vehicle speed", 50.0),
+        (30.0, "vehicle speed", 90.0),
+        // Nothing was recorded for a while. That time is not counted.
+        (500.0, "vehicle speed", 0.0),
+        (10.0, "engine speed", 2000.0),
+        (30.0, "engine speed", 5000.0),
+        (11.0, "engine torque", 90.0),
+        (31.0, "engine torque", 80.0),
+        (11.0, "manifold pressure", 218.0),
+    ];
+    let samples = all.map(|(ts, signal, value)| Sample { ts, signal, value });
+    store.add_samples(trip, &samples).unwrap();
+    let h = highlights(&store, trip).unwrap();
+    assert_eq!(h.top_speed_kmh, Some(90.0));
+    assert_eq!((h.moving_s, h.standing_s), (20.0, 10.0));
+    assert!((h.peak_boost_bar.unwrap() - 1.2).abs() < 0.001);
+    assert_eq!(h.peak_torque_nm, Some(225.0));
+    // The most power came later than the most torque, at a higher engine speed.
+    assert!((h.peak_power_hp.unwrap() - 140.4).abs() < 0.1);
 }
 
 #[test]

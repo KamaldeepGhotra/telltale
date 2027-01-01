@@ -72,6 +72,8 @@ impl Clock for SystemClock {
 pub enum Event {
     State(State),
     Reading(Reading),
+    /// A trouble code that appeared during the drive.
+    NewCode(String),
 }
 
 #[derive(Debug)]
@@ -332,6 +334,7 @@ impl<T: Transport, C: Clock, F: FnMut(Event)> Drive<'_, T, C, F> {
             let now = self.clock.now();
             for code in self.store.update_codes(self.vehicle, now, kind, &codes)? {
                 self.take_snapshot(format!("new pending code {code}"))?;
+                (self.on_event)(Event::NewCode(code));
             }
         }
         Ok(())

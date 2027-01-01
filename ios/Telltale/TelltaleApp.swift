@@ -14,6 +14,7 @@ struct TelltaleApp: App {
         let drive = Drive()
         let gauges = DriveGauges()
         drive.onLive = { gauges.show($0) }
+        drive.onWarning = { $0.notify() }
         _drive = State(initialValue: drive)
         _auto = State(initialValue: AutoRecord(drive: drive) { BluetoothLink(waitingFor: $0, delay: $1) })
     }

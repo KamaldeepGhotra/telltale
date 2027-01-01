@@ -19,6 +19,8 @@ final class Drive {
     @ObservationIgnored var onEnd: (Ending, Bool) -> Void = { _, _ in }
     /// Every new set of live values, and the empty one at the end.
     @ObservationIgnored var onLive: (Live) -> Void = { _ in }
+    /// Told once for each warning, while driving.
+    @ObservationIgnored var onWarning: (Warning) -> Void = { _ in }
     private(set) var live = Drive.nothing(.ended)
     private(set) var problem: String?
     private(set) var active = false
@@ -88,7 +90,9 @@ final class Drive {
         Task { [weak self] in
             var told = false
             while let self, self.recorder === recorder {
+                let warned = self.live.warnings.count
                 self.live = recorder.live()
+                self.live.warnings.dropFirst(warned).forEach(self.onWarning)
                 self.onLive(self.live)
                 if self.live.state == .running, !told {
                     told = true

@@ -6,7 +6,9 @@ use logger::store::{Finding, Level, Store};
 use logger::trip::RUNNING_ABOVE_RPM;
 
 const WARM_C: f64 = 75.0;
-const HOT_C: f64 = 112.0;
+pub const HOT_C: f64 = 112.0;
+/// In a row. They take at least 10 seconds, so one odd value is not enough.
+pub const HOT_READINGS: usize = 3;
 /// A thermostat that works has the engine warm by then, even in winter.
 const WARM_AFTER_MIN: f64 = 20.0;
 /// While recording, a value arrives at least every 5 seconds.
@@ -81,6 +83,66 @@ pub fn check_trip(store: &Store, trip: i64) -> rusqlite::Result<Vec<Finding>> {
     Ok(all)
 }
 
+/// The numbers a driver may want to remember. Each is missing if the car did not report it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Highlights {
+    pub top_speed_kmh: Option<f64>,
+    pub moving_s: f64,
+    /// At lights and in traffic, with the engine on or off.
+    pub standing_s: f64,
+    /// Above the air outside.
+    pub peak_boost_bar: Option<f64>,
+    pub peak_torque_nm: Option<f64>,
+    pub peak_power_hp: Option<f64>,
+}
+
+pub fn highlights(store: &Store, trip: i64) -> rusqlite::Result<Highlights> {
+    let read = |signal| store.samples(trip, signal);
+    let highest = |points: &Points| points.iter().map(|p| p.1).reduce(f64::max);
+    let speed = read("vehicle speed")?;
+    let (mut moving_s, mut standing_s) = (0.0, 0.0);
+    for pair in speed.windows(2) {
+        let seconds = pair[1].0 - pair[0].0;
+        if seconds <= GAP_S {
+            *(if pair[0].1 > 0.0 {
+                &mut moving_s
+            } else {
+                &mut standing_s
+            }) += seconds;
+        }
+    }
+    let rpm = read("engine speed")?;
+    let full_nm = median_of(read("reference torque")?.iter().map(|p| p.1));
+    let torque: Points = match full_nm {
+        Some(full) => read("engine torque")?
+            .iter()
+            .map(|(t, percent)| (*t, percent / 100.0 * full))
+            .collect(),
+        None => Vec::new(),
+    };
+    let power = torque
+        .iter()
+        .filter_map(|(t, nm)| Some((*t, horsepower(*nm, at(&rpm, *t)?))))
+        .collect();
+    let outside = median_of(read("barometric pressure")?.iter().map(|p| p.1));
+    Ok(Highlights {
+        top_speed_kmh: highest(&speed),
+        moving_s,
+        standing_s,
+        peak_boost_bar: highest(&read("manifold pressure")?)
+            .zip(outside)
+            .map(|(inside, outside)| (inside - outside) / 100.0),
+        peak_torque_nm: highest(&torque),
+        peak_power_hp: highest(&power),
+    })
+}
+
+pub fn horsepower(nm: f64, rpm: f64) -> f64 {
+    /// Newton metres times revolutions per minute in one horsepower.
+    const NM_RPM: f64 = 7_120.9;
+    nm * rpm / NM_RPM
+}
+
 /// Short-term and long-term trim together, at idle and while driving, from a warm and running engine.
 pub(crate) fn warm_trims(
     short: &Points,
@@ -128,8 +190,9 @@ fn cooling(coolant: &Points, minutes: f64, all: &mut Vec<Finding>) {
         return;
     };
     let evidence = format!("The coolant reached {highest:.0} °C in {minutes:.0} minutes.");
-    // Three readings in a row take at least 10 seconds, so one odd value is not enough.
-    let hot = coolant.windows(3).any(|w| w.iter().all(|p| p.1 > HOT_C));
+    let hot = coolant
+        .windows(HOT_READINGS)
+        .any(|w| w.iter().all(|p| p.1 > HOT_C));
     all.push(if hot {
         finding(AREA, Level::Act, "The engine got too hot", evidence).advise(
             "Low coolant, a fan, the thermostat or the water pump can cause this.",

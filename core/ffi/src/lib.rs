@@ -10,6 +10,7 @@ use logger::trip::State;
 use logger::{Event, LogError, SystemClock, log_session};
 use protocol::session::{Error, Session};
 use pump::Pump;
+use scan::trip::{HOT_C, HOT_READINGS, horsepower};
 use scan::{Progress, scan_session};
 use std::collections::HashMap;
 use std::path::Path;
@@ -33,6 +34,12 @@ pub enum DriveState {
     Paused,
     /// The connection can be closed. Everything is saved.
     Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum Warning {
+    TooHot { coolant_c: f64 },
+    NewCode { code: String },
 }
 
 /// The latest value of each signal. `None` means not received yet.
@@ -67,13 +74,14 @@ pub struct Live {
     pub intake_air_c: Option<f64>,
     #[uniffi(default)]
     pub outside_air_c: Option<f64>,
+    /// What the driver should know at once, oldest first. Each appears once per drive.
+    #[uniffi(default)]
+    pub warnings: Vec<Warning>,
     /// Why the drive ended early, in words for the screen.
     pub problem: Option<String>,
 }
 
 const SLOWEST_FOR_FUEL_USE_KMH: f64 = 10.0;
-/// Turns newton metres times revolutions per minute into horsepower.
-const NM_RPM_PER_HP: f64 = 7_120.9;
 
 impl Live {
     /// Takes the latest value of every signal.
@@ -93,7 +101,7 @@ impl Live {
         self.power_hp = self
             .torque_nm
             .zip(self.rpm)
-            .map(|(nm, rpm)| nm * rpm / NM_RPM_PER_HP);
+            .map(|(nm, rpm)| horsepower(nm, rpm));
         self.load_pct = get("engine load");
         self.throttle_pct = get("throttle position");
         self.fuel_pressure_bar = get("fuel rail pressure").map(|kpa| kpa / 100.0);
@@ -171,6 +179,7 @@ fn record(
 ) -> Result<(), LogError> {
     let mut store = Store::open(Path::new(database))?;
     let mut latest = HashMap::new();
+    let mut hot_readings = 0;
     let on_event = |event: Event| {
         let mut live = live.lock().expect("no thread panics here");
         match event {
@@ -183,7 +192,16 @@ fn record(
                     State::Closed => live.state,
                 }
             }
+            Event::NewCode(code) => live.warnings.push(Warning::NewCode { code }),
             Event::Reading(r) => {
+                if r.signal == "coolant temp" {
+                    hot_readings = if r.value > HOT_C { hot_readings + 1 } else { 0 };
+                    let told = |w: &Warning| matches!(w, Warning::TooHot { .. });
+                    if hot_readings >= HOT_READINGS && !live.warnings.iter().any(told) {
+                        let coolant_c = r.value;
+                        live.warnings.push(Warning::TooHot { coolant_c });
+                    }
+                }
                 latest.insert(r.signal, r.value);
                 live.show(&latest);
             }
@@ -385,6 +403,17 @@ pub struct Trip {
     pub distance_km: Option<f64>,
     /// An estimate from the exhaust flow.
     pub fuel_used_l: Option<f64>,
+}
+
+/// Each is missing if the car did not report it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Highlights {
+    pub top_speed_kmh: Option<f64>,
+    pub moving_s: f64,
+    pub standing_s: f64,
+    pub peak_boost_bar: Option<f64>,
+    pub peak_torque_nm: Option<f64>,
+    pub peak_power_hp: Option<f64>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -668,6 +697,18 @@ impl History {
             csv += &format!("{seconds:.3},{quote}{signal}{quote},{value}\n");
         }
         Ok(csv)
+    }
+
+    pub fn highlights(&self, trip: i64) -> Result<Highlights, HistoryError> {
+        let h = scan::highlights(&self.store(), trip)?;
+        Ok(Highlights {
+            top_speed_kmh: h.top_speed_kmh,
+            moving_s: h.moving_s,
+            standing_s: h.standing_s,
+            peak_boost_bar: h.peak_boost_bar,
+            peak_torque_nm: h.peak_torque_nm,
+            peak_power_hp: h.peak_power_hp,
+        })
     }
 
     /// Copies everything, including the VIN, to a file that does not exist yet.

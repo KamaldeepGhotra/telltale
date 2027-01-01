@@ -16,6 +16,9 @@ struct LiveView: View {
             if let problem = drive.problem ?? auto.problem {
                 Text(problem).foregroundStyle(.red).multilineTextAlignment(.center)
             }
+            ForEach(drive.live.warnings, id: \.title) { warning in
+                Label(warning.title, systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.red)
+            }
             if let verdict = drive.verdict {
                 Text(verdict).font(.headline).multilineTextAlignment(.center)
             }
@@ -70,7 +73,11 @@ struct LiveView: View {
                 .controlSize(.extraLarge)
                 .disabled(drive.stopping)
         } else {
-            Button { drive.start(over: BluetoothLink()) } label: { Text("Connect").frame(maxWidth: .infinity) }
+            Button {
+                drive.start(over: BluetoothLink())
+                // For warnings while another app is on screen. iOS asks only the first time.
+                Task { _ = await Reminders.ask() }
+            } label: { Text("Connect").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.extraLarge)
                 .disabled(scanning)
