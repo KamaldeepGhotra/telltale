@@ -37,7 +37,10 @@ struct HealthView: View {
                     Section {
                         LabeledContent("Check-engine light", value: health.milOn ? "On" : "Off")
                         LabeledContent("Self-tests", value: health.incomplete.isEmpty ? "All finished" : "Not finished: \(health.incomplete)")
-                        LabeledContent("Trouble codes", value: health.codes.isEmpty ? "None" : health.codes.map(\.code).joined(separator: ", "))
+                        if health.codes.isEmpty { LabeledContent("Trouble codes", value: "None") }
+                        ForEach(health.codes.map(\.code), id: \.self) { code in
+                            LabeledContent(CodeText.title(code), value: code)
+                        }
                     } header: {
                         Text("Last connection, \(date(health.checkedTs))")
                     } footer: {
@@ -85,28 +88,4 @@ struct HealthView: View {
             problem = error.localizedDescription
         }
     }
-}
-
-struct CodeText: Decodable {
-    enum Urgency: String, Decodable {
-        case watch, soon, now
-
-        var label: String {
-            switch self {
-            case .watch: "Keep an eye on it"
-            case .soon: "Have it checked soon"
-            case .now: "Have it checked now"
-            }
-        }
-    }
-
-    let title: String
-    let meaning: String
-    let urgency: Urgency
-
-    static let all: [String: CodeText] = {
-        let file = Bundle.main.url(forResource: "Codes", withExtension: "json")!
-        // The file ships with the app and a test reads it, so it cannot be missing or broken.
-        return try! JSONDecoder().decode([String: CodeText].self, from: Data(contentsOf: file))
-    }()
 }

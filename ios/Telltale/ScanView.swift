@@ -117,7 +117,7 @@ struct ReportView: View {
                 }
             }
             Section {} footer: {
-                Text("This report lists possible causes, not a diagnosis. It cannot see worn brakes, leaks, noises or the brand's own fault memory, and it does not replace a mechanic.")
+                Text("This report lists possible causes, not a diagnosis. It cannot see worn brakes, leaks or noises, and it does not replace a mechanic.")
             }
         }
         .navigationTitle("Report")
@@ -142,7 +142,7 @@ private struct ComparisonSection: View {
             if comparison.changes.isEmpty { Text("No findings were added, removed or changed.") }
             ForEach(comparison.changes.indices, id: \.self) { i in
                 let (word, color) = label(comparison.changes[i].change)
-                LabeledContent(comparison.changes[i].finding.title) { Text(word).bold().foregroundStyle(color) }
+                LabeledContent(comparison.changes[i].finding.headline) { Text(word).bold().foregroundStyle(color) }
             }
             ForEach(comparison.measures, id: \.name) { m in
                 LabeledContent(m.name, value: "\(text(m.before, m.unit)) before, \(text(m.now, m.unit)) now")
@@ -171,15 +171,17 @@ struct FindingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(finding.area).font(.caption).foregroundStyle(.secondary)
-            Text(finding.title).font(.headline)
+            Text(finding.headline).font(.headline)
             if let code = finding.code, let text = CodeText.all[code] {
-                Text(text.title).font(.subheadline.bold())
                 Text("\(text.meaning) \(text.urgency.label).").font(.subheadline)
             }
             if !finding.evidence.isEmpty { Text(finding.evidence).font(.subheadline) }
             if !finding.causes.isEmpty { Text(finding.causes).font(.subheadline).foregroundStyle(.secondary) }
             if !finding.checkFirst.isEmpty {
                 Label(finding.checkFirst, systemImage: "wrench.and.screwdriver").font(.subheadline)
+            }
+            if let reference = finding.reference {
+                Text("Code for a mechanic: \(reference)").font(.footnote.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
         .padding(.vertical, 2)

@@ -150,6 +150,25 @@ final class TelltaleTests: XCTestCase {
             XCTAssertNotNil(code.wholeMatch(of: /P[0-3][0-9A-F]{3}/), code)
             XCTAssertFalse(text.title.isEmpty || text.meaning.isEmpty, code)
         }
+        XCTAssertEqual(CodeText.title("P0301"), "Misfire in cylinder 1")
+        for code in ["P2432", "C0035", "B0001", "U0121", "P1101"] {
+            XCTAssertFalse(CodeText.title(code).contains("no description"), code)
+        }
+        // Not in any list, and still not just a code.
+        XCTAssertEqual(CodeText.title("P17FF"), "Fault in the transmission (no description available)")
+    }
+
+    func testAFindingIsEnglishAndKeepsItsCode() {
+        func finding(_ title: String, _ code: String?) -> Finding {
+            Finding(area: "", level: .watch, title: title, evidence: "", causes: "", checkFirst: "", code: code)
+        }
+        let standard = finding("P0301 (stored)", "P0301")
+        XCTAssertEqual(standard.headline, "Misfire in cylinder 1")
+        XCTAssertEqual(standard.reference, "P0301 (stored)")
+        let own = finding("Note from the engine, not confirmed", "VW 17234")
+        XCTAssertEqual(own.headline, "Note from the engine, not confirmed")
+        XCTAssertEqual(own.reference, "VW 17234")
+        XCTAssertNil(finding("The idle is steady", nil).reference)
     }
 
     func testThinningAChartKeepsSpikes() {
