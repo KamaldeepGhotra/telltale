@@ -44,6 +44,9 @@ fn is_problem(f: &&Finding) -> bool {
     f.level <= Level::Watch
 }
 
+/// The title that `schema.sql` gives to VW entries of the first version.
+const MISREAD: &str = "An entry was read wrongly by an older version";
+
 /// A code can move from pending to stored, which changes the title but not the fault.
 fn same(a: &Finding, b: &Finding) -> bool {
     match (&a.code, &b.code) {
@@ -54,10 +57,13 @@ fn same(a: &Finding, b: &Finding) -> bool {
 }
 
 fn changes(before: &[Finding], now: &[Finding]) -> Vec<(Change, Finding)> {
+    // Entries that an older version misread may well be the same ones, so they are not called new.
+    let misread = |area: &str| before.iter().any(|f| f.area == area && f.title == MISREAD);
     let mut all = Vec::new();
     for f in now.iter().filter(is_problem) {
         let old = before.iter().filter(is_problem).find(|old| same(old, f));
         let change = match old.map(|old| old.level.cmp(&f.level)) {
+            None if misread(&f.area) => continue,
             None => Change::New,
             Some(std::cmp::Ordering::Greater) => Change::Worse,
             Some(std::cmp::Ordering::Less) => Change::Better,

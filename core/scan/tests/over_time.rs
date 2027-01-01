@@ -138,3 +138,36 @@ fn a_weaker_battery_is_told_apart_from_a_cold_morning() {
     hot.extend((12..16).map(|i| start(i, 60.0, 5.0)));
     assert_eq!(battery(&hot), None);
 }
+
+#[test]
+fn an_entry_that_was_misread_before_is_not_called_new() {
+    let (mut store, car) = car("misread");
+    let memory = "VW fault memory";
+    // Saved by the first version, and corrected when the data is opened again.
+    let old = [line(
+        memory,
+        Level::Watch,
+        "P0029 (engine, not confirmed)",
+        Some("P0029"),
+    )];
+    store.add_scan(car, 1.0, &old, &[]).unwrap();
+    drop(store);
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("time-misread.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let now = [
+        line(
+            memory,
+            Level::Watch,
+            "Entry from the engine, not confirmed",
+            Some("VW 10592"),
+        ),
+        line("Charging", Level::Act, "Not charged", None),
+    ];
+    let scan = store.add_scan(car, 2.0, &now, &[]).unwrap();
+    let changes = compare(&store, scan).unwrap().unwrap().changes;
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert_eq!(
+        (changes[0].0, &changes[0].1.title[..]),
+        (Change::New, "Not charged")
+    );
+}

@@ -140,9 +140,12 @@ private struct ComparisonSection: View {
     var body: some View {
         Section("Since the scan of \(date(comparison.since))") {
             if comparison.changes.isEmpty { Text("No findings were added, removed or changed.") }
-            ForEach(comparison.changes.indices, id: \.self) { i in
-                let (word, color) = label(comparison.changes[i].change)
-                LabeledContent(comparison.changes[i].finding.translated.headline) { Text(word).bold().foregroundStyle(color) }
+            ForEach([Change.new, .worse, .better, .gone, .notChecked], id: \.self) { change in
+                let (word, color) = label(change)
+                let some = comparison.changes.filter { $0.change == change }.map(\.finding).readable
+                ForEach(some.indices, id: \.self) { i in
+                    LabeledContent(some[i].headline) { Text(word).bold().foregroundStyle(color) }
+                }
             }
             ForEach(comparison.measures, id: \.name) { m in
                 LabeledContent(m.name, value: "\(text(m.before, m.unit)) before, \(text(m.now, m.unit)) now")
