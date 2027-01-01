@@ -47,6 +47,10 @@
 | 2026-12-31 | The summary counts a finding from a drive if it was on the latest one or on two of the last five | One odd drive can be chance |
 | 2026-12-31 | Compare the battery's starting dip only with starts within 5 °C, from 10 starts on | Cold always deepens the dip. Without this, every winter would look like a dying battery |
 | 2026-12-31 | Service reminders are notifications planned on the phone | No server is needed. The date for distance comes from the odometer readings of the last three months |
+| 2026-12-31 | Show VW's own fault numbers as numbers, such as "VW 17234", and say that their meaning is unknown | The Jetta's engine and transmission send them instead of standard codes. Lists for older cars use the same numbers for other faults, so a guess would mislead |
+| 2026-12-31 | Every code is shown in English first, with the code below it | The titles come from two open lists, see `LICENSES-DATA.md`. A mechanic still needs the code |
+| 2026-12-31 | Unconfirmed entries are listed in the report but do not change the Health verdict | The control unit itself does not call them faults |
+| 2026-12-31 | Wait for the idle to settle before measuring it, and save the single readings | The first real scan called the idle unsteady, and nothing was left to check that with |
 
 ## Open
 
