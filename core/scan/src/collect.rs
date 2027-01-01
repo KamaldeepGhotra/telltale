@@ -1,6 +1,6 @@
 //! Asks the car everything a scan needs. Nothing is judged here.
 
-use crate::assess::is_steady;
+use crate::assess::is_settled;
 use logger::trip::RUNNING_ABOVE_RPM;
 use logger::{Clock, LogError, answered};
 use protocol::decode::{MonitorStatus, SelfTestResult};
@@ -120,7 +120,7 @@ pub fn collect<T: Transport, C: Clock>(
     // engine that never settles is measured anyway, because that is a finding.
     for _ in 0..SETTLE_TRIES {
         match live(car, supported, clock, stop, SETTLE_S, |_| {})? {
-            Live::Done(r) if !is_steady(&r) => {}
+            Live::Done(r) if !is_settled(&r) => {}
             _ => break,
         }
     }

@@ -170,7 +170,8 @@ fn a_stopped_scan_is_not_saved() {
 #[test]
 fn waits_until_the_idle_has_settled() {
     let scenario = |revs_s: f64| {
-        let head = NORMAL.split("[[phases]]").next().unwrap();
+        // Warm, because a cold idle is not judged.
+        let head = WORN.split("[[phases]]").next().unwrap();
         let phase = |s: f64, rpm| format!("[[phases]]\nduration_s = {s:?}\nspeed_kmh = 0\n{rpm}\n");
         let revs = phase(revs_s, "rpm = 2500");
         format!("{head}{revs}{}", phase(600.0, ""))
@@ -190,5 +191,5 @@ fn waits_until_the_idle_has_settled() {
     };
     run("settle1.sqlite", &scenario(600.0));
     let found = run("settle2.sqlite", &scenario(begins.get() + 3.0));
-    assert!(!has(&found, Level::Watch, "idle is unsteady"), "{found:#?}");
+    assert!(has(&found, Level::Ok, "idle is steady"), "{found:#?}");
 }

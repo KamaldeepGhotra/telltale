@@ -18,6 +18,8 @@ const TRIM_ACT_PCT: f64 = 20.0;
 const CHARGING_LOW_V: f64 = 12.8;
 const CHARGING_HIGH_V: f64 = 15.2;
 const ROUGH_IDLE_RPM: f64 = 50.0;
+/// A cold engine idles faster than a warm one, but not this fast.
+const FASTEST_IDLE_RPM: f64 = 1600.0;
 const MISFIRES_WATCH: u16 = 20;
 /// Below this, the car has not had much time to find a fault again after codes were cleared.
 const RECENTLY_CLEARED_KM: f64 = 200.0;
@@ -599,8 +601,10 @@ fn mean_and_spread(values: &[f64]) -> (f64, f64) {
     (mean, variance.sqrt())
 }
 
-pub(crate) fn is_steady(readings: &Readings) -> bool {
-    mean_and_spread(&readings["engine speed"]).1 <= ROUGH_IDLE_RPM
+/// Steady, and slow enough that nobody is pressing the accelerator.
+pub(crate) fn is_settled(readings: &Readings) -> bool {
+    let (mean, spread) = mean_and_spread(&readings["engine speed"]);
+    mean < FASTEST_IDLE_RPM && spread <= ROUGH_IDLE_RPM
 }
 
 fn steadiness(idle: &Readings, all: &mut Vec<Finding>) {
