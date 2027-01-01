@@ -13,6 +13,11 @@ struct InsightsView: View {
                 if let insights, !insights.drives.isEmpty {
                     totals(insights)
                     if insights.drives.contains(where: { $0.per100Km != nil }) { chart(insights.drives) }
+                }
+                if let wear, insights != nil {
+                    WearSection(wear: wear) { Task { await learnAgain() } }
+                }
+                if let insights, !insights.drives.isEmpty {
                     Section {
                         ForEach(insights.findings.indices, id: \.self) { i in
                             HStack(alignment: .top) {
@@ -25,9 +30,6 @@ struct InsightsView: View {
                     } footer: {
                         Text("Counted from your recorded drives, on this phone only.")
                     }
-                }
-                if let wear, insights != nil {
-                    WearSection(wear: wear) { Task { await learnAgain() } }
                 }
                 if insights != nil {
                     Section {
@@ -80,6 +82,9 @@ struct InsightsView: View {
                 }
             }
             .chartForegroundStyleScale([DriveKind.cold.title: .blue, DriveKind.town.title: .orange, DriveKind.highway.title: .green])
+            // Without the same list here, the legend shows some kinds twice.
+            .chartSymbolScale([DriveKind.cold.title: .circle, DriveKind.town.title: .triangle, DriveKind.highway.title: .square])
+            .dayAxis(drives.map(\.ts))
             .frame(height: 200)
         }
     }

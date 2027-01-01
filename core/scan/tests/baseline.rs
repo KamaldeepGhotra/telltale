@@ -143,7 +143,7 @@ fn four_of_five_raise_a_warning() {
     let signal = car.expect(Level::Watch, MORE_FUEL);
     assert_eq!(
         signal.finding.evidence,
-        "Normal is -3.0 %. The latest 5 drives that show it: +3.0 %. 4 of 5 are off."
+        "Normal is -3.0 %. The latest 5 measured drives: +3.0 %. 4 of 5 are off."
     );
     assert!(signal.finding.check_first.contains("learn again"));
     assert!(signal.finding.causes.contains("can cause"));

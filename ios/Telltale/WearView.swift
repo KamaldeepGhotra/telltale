@@ -58,7 +58,8 @@ struct WearView: View {
                             PointMark(x: .value("Date", Date(timeIntervalSince1970: point.ts)), y: .value(signal.name, point.value))
                         }
                     }
-                    .chartYScale(domain: .automatic(includesZero: false))
+                    .chartYScale(domain: signal.range)
+                    .dayAxis(signal.points.map(\.ts))
                     .frame(height: 220)
                 } header: {
                     Text("Each drive, \(signal.unit)")
@@ -75,7 +76,34 @@ struct WearView: View {
     }
 }
 
+extension View {
+    /// Short dates. Over a few days, one per day, because the same date several times would confuse.
+    func dayAxis(_ times: [Double]) -> some View {
+        let days = ((times.max() ?? 0) - (times.min() ?? 0)) / 86_400
+        return chartXAxis {
+            AxisMarks(values: days < 5 ? .stride(by: .day) : .automatic(desiredCount: 4)) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+            }
+        }
+    }
+}
+
 extension WearSignal {
+    /// Wide enough that a harmless difference between two drives looks small.
+    var range: ClosedRange<Double> {
+        let values = points.map(\.value) + [normal?.low, normal?.high].compactMap { $0 }
+        let low = values.min() ?? 0, high = values.max() ?? 0
+        let least: Double = switch unit {
+        case "V": 1
+        case "rpm": 20
+        case "%": 10
+        default: 50
+        }
+        let half = max(high - low, least) * 0.55
+        return (low + high) / 2 - half...(low + high) / 2 + half
+    }
+
     var symbol: String {
         switch finding.level {
         case .ok: "checkmark.circle"

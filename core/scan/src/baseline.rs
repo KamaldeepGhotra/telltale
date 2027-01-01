@@ -254,7 +254,7 @@ fn compare(rule: &Rule, drives: &[Drive]) -> Option<Signal> {
         .filter(|_| higher >= OFF)
         .or(rule.lower.filter(|_| lower >= OFF));
     let mut evidence = format!(
-        "Normal is {} {unit}. The latest {RECENT} drives that show it: {} {unit}.",
+        "Normal is {} {unit}. The latest {RECENT} measured drives: {} {unit}.",
         (rule.show)(normal),
         (rule.show)(middle(recent.into_iter())?),
         unit = rule.unit
