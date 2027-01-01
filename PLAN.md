@@ -226,7 +226,7 @@ Note: whether we catch the crank dip depends on the app being connected at ignit
 
 ### 7.3 Storage (SQLite)
 The tables are defined in `core/logger/src/schema.sql`: `vehicles`, `trips`, `samples`, `starts`, `snapshots`, `dtc_events`, `monitor_status`. Phase 5 adds:
-- `trip_features(trip_id, feature, value)`
+- `trip_features(trip_id, feature, value)` and `learning(vehicle_id, since_ts)`
 - `insights(id, vehicle_id, created_ts, kind, severity, confidence, title, body, evidence_json, dismissed)`
 
 Location data (GPS) comes from the phone, is stored only on the phone, and is used for trip maps only.
@@ -356,7 +356,9 @@ A one-time check for any car, with no history needed. Jetta first, then other pe
 - ✅ The simulated worn car gets every expected finding, a healthy one gets no warnings, and a scan of the real Jetta makes sense.
 
 ### Phase 5 — Baseline + insights
-- Stage 1 (2027-01-01): driving habits, fuel use and fill-ups, with fixed rules. Stage 2: baseline and wear. Stage 3: battery.
+- Stage 1 (2027-01-01): driving habits, fuel use and fill-ups, with fixed rules. Stage 3: battery.
+- Stage 2 (2027-01-01): a fixed normal per car and warnings about wear. The rules are in `docs/DECISIONS.md`. Where they
+  differ from sections 8 and 9, they replace them.
 - Features, baseline trust check, anomaly scoring, trends, battery model, trip clustering, insight ranking, Insights screen with evidence charts.
 - All fault scenarios in §6.
 - ✅ Every fault scenario triggers the right insight within the documented number of trips; `normal_commute` produces no warnings; real-car data shows a `Learning`/`Trusted` baseline status.

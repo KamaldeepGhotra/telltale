@@ -57,6 +57,20 @@ Drives can record by themselves: iOS waits for the adapter and wakes the app whe
 The Insights screen shows fuel use, idling, short cold drives and hard driving over the last 30 days. Fill-ups
 typed in at the pump correct the fuel estimate.
 
+It also learns what is normal for this one car from its first 10 good drives: fuel trim, idle, charging and warm-up.
+If 4 of the latest 5 drives have moved away from that in the same direction, it says so, with the numbers, what can
+cause it and what to check first. These are plain statistics, so every warning can be traced. In simulated weeks of
+driving, twice a day:
+
+| Simulated fault, from day 10 | Found after |
+|---|---|
+| Thermostat stuck open, 40 % slower warm-up at once | 1 day |
+| Air leak, growing to +12 % fuel trim over 3 weeks | 9 days |
+| Idle that slowly begins to hunt, up to 40 rpm in 3 weeks | 9 days |
+| None: 90 days from 15 °C down to -15 °C | no false alarm |
+
+Simulated faults are simpler than real ones. This shows that the logic works, not how early a real fault is found.
+
 More in [DECISIONS.md](docs/DECISIONS.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [SUPPORTED_PIDS.md](docs/SUPPORTED_PIDS.md).
 
@@ -93,5 +107,6 @@ open ios/Telltale.xcodeproj
 - Every decoder, and every forbidden command.
 - The whole logger against the simulator, and against a recorded 26-minute real drive.
 - Every scan rule, and whole scans: the worn car gets each expected finding, the healthy one no warnings.
+- Faults that grow over simulated weeks are found within a fixed number of days, and a healthy winter raises nothing.
 - 200,000 randomly damaged replies, none of which may crash the parser.
 - The app with a fake adapter: a normal drive, a lost connection and an early stop.

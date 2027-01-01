@@ -13,8 +13,8 @@ Everything runs on the phone, and the app only ever reads from the car.
                  +-----------------v------------------+
                  |  Rust core                         |
                  |  protocol (allowlist) -> logger    |
-                 |        -> SQLite -> features       |
-                 |        -> baseline -> insights     |
+                 |        -> SQLite -> scan           |
+                 |  (features, baseline, insights)    |
                  +------------------------------------+
 ```
 
@@ -25,10 +25,10 @@ Everything runs on the phone, and the app only ever reads from the car.
 | `transport` | Defines "send a line, receive text until `>`" | Know what a command means |
 | `protocol` | ELM327 setup, allowlist, request building, decoding | Store anything |
 | `logger` | Trip lifecycle, sampling rules, SQLite writes | Judge the data |
-| `scan` | One-time check: asks the car, then judges the answers with fixed rules | Know a car's history |
-| `features` | Turn samples into per-trip and per-start numbers | Decide what is abnormal |
-| `baseline` | Learn normal for this car and say if it can be trusted | Write user-facing text |
-| `insights` | Find anomalies and trends, rank them, attach evidence | Claim a diagnosis |
+| `scan` | One-time check: asks the car, then judges the answers with fixed rules | Claim a diagnosis |
+| `scan::features` | Turn the samples of one drive into a few numbers, saved in `trip_features` | Decide what is abnormal |
+| `scan::baseline` | Learn normal for this car, and find drives that moved away from it | Predict when a part fails |
+| `scan::insights` | Driving habits and fuel use of the last 30 days | Need a learned normal |
 | `ffi` | The small API that Swift can call | Expose raw commands |
 | `sim` | Fake ELM327 and car, plus replay of recorded sessions | Ship in the app |
 
@@ -39,7 +39,7 @@ Everything runs on the phone, and the app only ever reads from the car.
 3. The transport sends it and returns the text reply.
 4. `protocol` decodes the reply into a value with a unit.
 5. The logger stores the value in SQLite.
-6. After the trip, `features`, `baseline` and `insights` run on the stored data.
+6. When Health or Insights opens, `features` measures the new drives, and `baseline` and `insights` judge them.
 
 ## Key design choices
 
