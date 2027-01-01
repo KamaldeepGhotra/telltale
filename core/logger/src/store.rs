@@ -9,6 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FUEL_G_PER_L: f64 = 745.0;
+/// Exhaust is the fuel plus 14.7 times as much air.
+const EXHAUST_PER_FUEL: f64 = 15.7;
+/// Raise this when totals must be worked out again from the saved samples.
+const TOTALS_VERSION: i64 = 1;
 /// Readings further apart than this say nothing about what happened between them.
 const LONGEST_GAP_S: f64 = 10.0;
 
@@ -133,18 +137,35 @@ fn car_name(vin: &str) -> String {
     }
 }
 
+/// Adds up a rate over time: the average of each two neighbours times the time between them.
+fn total(points: &[(f64, f64)]) -> Option<f64> {
+    let pairs = points
+        .windows(2)
+        .map(|p| (p[1].0 - p[0].0, p[0].1 + p[1].1));
+    let close = pairs.filter(|(seconds, _)| *seconds <= LONGEST_GAP_S);
+    let sum = close.map(|(seconds, sum)| seconds * sum / 2.0).sum();
+    (!points.is_empty()).then_some(sum)
+}
+
 impl Store {
-    /// Opens or creates the file. A trip left open by a crash is finished from its saved samples.
+    /// Opens or creates the file. A trip left open by a crash is finished from its saved samples. Totals
+    /// worked out by an older version are worked out again.
     pub fn open(path: &Path) -> Result<Self> {
         let mut store = Self::open_alongside(path)?;
+        let version: i64 = store
+            .db
+            .pragma_query_value(None, "user_version", |r| r.get(0))?;
         let unfinished: Vec<i64> = store
             .db
-            .prepare("SELECT id FROM trips WHERE end_ts IS NULL")?
-            .query_map([], |row| row.get(0))?
+            .prepare("SELECT id FROM trips WHERE end_ts IS NULL OR ?1")?
+            .query_map([version < TOTALS_VERSION], |row| row.get(0))?
             .collect::<Result<_>>()?;
         for trip in unfinished {
             store.finish_trip(trip)?;
         }
+        store
+            .db
+            .pragma_update(None, "user_version", TOTALS_VERSION)?;
         Ok(store)
     }
 
@@ -227,10 +248,8 @@ impl Store {
             params![trip, RUNNING_ABOVE_RPM],
             |row| row.get(0),
         )?;
-        let distance_km = self.total(trip, "vehicle speed")?.map(|sum| sum / 3600.0);
-        let fuel_l = self
-            .total(trip, "fuel rate")?
-            .map(|grams| grams / FUEL_G_PER_L);
+        let distance_km = total(&self.samples(trip, "vehicle speed")?).map(|sum| sum / 3600.0);
+        let fuel_l = total(&self.fuel_flow(trip)?);
         self.db.execute(
             "UPDATE trips SET end_ts = COALESCE(?2, start_ts), distance_km = ?3, fuel_used_l = ?4 WHERE id = ?1",
             params![trip, end, distance_km, fuel_l],
@@ -238,15 +257,19 @@ impl Store {
         Ok(())
     }
 
-    /// Adds up a rate over time: the average of each two neighbours times the time between them.
-    fn total(&self, trip: i64, signal: &str) -> Result<Option<f64>> {
-        let points = self.samples(trip, signal)?;
-        let pairs = points
-            .windows(2)
-            .map(|p| (p[1].0 - p[0].0, p[0].1 + p[1].1));
-        let close = pairs.filter(|(seconds, _)| *seconds <= LONGEST_GAP_S);
-        let sum = close.map(|(seconds, sum)| seconds * sum / 2.0).sum();
-        Ok((!points.is_empty()).then_some(sum))
+    /// Litres per second over a trip, from the exhaust flow. The car's own fuel rate is about 2.8
+    /// times too high, so it only shows when no fuel is injected at all, which is while coasting.
+    pub fn fuel_flow(&self, trip: i64) -> Result<Vec<(f64, f64)>> {
+        let own = self.samples(trip, "fuel rate")?;
+        let exhaust = self.samples(trip, "exhaust flow")?.into_iter();
+        Ok(exhaust
+            .map(|(ts, kg_per_h)| {
+                let before = own.partition_point(|p| p.0 <= ts);
+                let coasting = before > 0 && own[before - 1].1 == 0.0;
+                let grams = kg_per_h / 3.6 / EXHAUST_PER_FUEL;
+                (ts, if coasting { 0.0 } else { grams / FUEL_G_PER_L })
+            })
+            .collect())
     }
 
     /// Trouble codes that were first seen on this trip.

@@ -1,5 +1,6 @@
 use logger::store::{NewTrip, Sample, Start, Store};
 use protocol::session::CodeKind;
+use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -33,7 +34,9 @@ fn a_trip_survives_closing_and_reopening_the_database() {
             [
                 sample(ts, "engine speed", 2000.0),
                 sample(ts, "vehicle speed", 60.0),
-                sample(ts, "fuel rate", 7.45),
+                // 7.45 g/s of fuel leave with 14.7 times as much air. The car's own rate is ignored.
+                sample(ts, "exhaust flow", 7.45 * 15.7 * 3.6),
+                sample(ts, "fuel rate", 20.0),
             ]
         })
         .collect();
@@ -83,6 +86,48 @@ fn nothing_is_assumed_about_long_gaps() {
     let trip = &store.trips().unwrap()[0];
     assert!((trip.distance_km.unwrap() - 0.2).abs() < 1e-9, "{trip:?}");
     assert_eq!(trip.fuel_used_l, None, "never measured is not zero");
+}
+
+#[test]
+fn coasting_uses_no_fuel_although_air_still_flows() {
+    let mut store = Store::open(&new_file("coasting.sqlite")).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let trip = store.begin_trip(car, &TRIP).unwrap();
+    let samples: Vec<Sample> = (0..100)
+        .flat_map(|s| {
+            let ts = 1000.0 + f64::from(s);
+            let rate = if s < 50 { 1.0 } else { 0.0 };
+            [
+                sample(ts, "exhaust flow", 15.7 * 3.6),
+                sample(ts, "fuel rate", rate),
+            ]
+        })
+        .collect();
+    store.add_samples(trip, &samples).unwrap();
+    store.finish_trip(trip).unwrap();
+    let litres = store.trips().unwrap()[0].fuel_used_l.unwrap();
+    assert!((litres * 745.0 - 49.5).abs() < 0.01, "{litres}");
+}
+
+#[test]
+fn fuel_totals_from_older_versions_are_corrected_once() {
+    let path = new_file("old-fuel.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let car = store
+        .add_vehicle("VIN1", "6", &BTreeSet::new(), 0.0)
+        .unwrap();
+    let trip = store.begin_trip(car, &TRIP).unwrap();
+    let flow = [1000.0, 1005.0].map(|ts| sample(ts, "exhaust flow", 745.0 * 15.7 * 3.6 / 5.0));
+    store.add_samples(trip, &flow).unwrap();
+    store.finish_trip(trip).unwrap();
+    drop(store);
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("UPDATE trips SET fuel_used_l = 2.8; PRAGMA user_version = 0")
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!((store.trips().unwrap()[0].fuel_used_l.unwrap() - 1.0).abs() < 1e-9);
 }
 
 #[test]
