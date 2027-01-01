@@ -39,8 +39,8 @@ It is a work in progress. The app has recorded a real drive. The scan has only r
 - **Voltage does not show whether the engine is running.** With the engine on, the adapter read below 13 V in
   502 of 619 rounds, so Telltale uses engine speed.
 - **The adapter answers about 12 questions per second.** The sampling rules are built around that.
-- **The car's own fuel rate looks about twice too high.** Totals are marked as unverified, and a second signal
-  is now recorded to check it.
+- **The car's own fuel rate is about 2.8 times too high.** The fuel gauge, the exhaust flow and the manifold
+  pressure agree with each other and not with it, so Telltale works out fuel from the exhaust flow.
 
 ## The scan
 
@@ -51,6 +51,9 @@ possible causes and what to check first. Whatever could not be tested is listed 
 Every recorded drive is checked in the same way: temperature, charging, fuel mixture, fuel pressure, turbo and gaps
 in the recording. A service list uses the car's own odometer to show what is due
 and can send reminders. The Health screen sums everything up, and each scan is compared with the one before.
+
+The Insights screen shows fuel use, idling, short cold drives and hard driving over the last 30 days. Fill-ups
+typed in at the pump correct the fuel estimate.
 
 More in [DECISIONS.md](docs/DECISIONS.md), [ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [SUPPORTED_PIDS.md](docs/SUPPORTED_PIDS.md).

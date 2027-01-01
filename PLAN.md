@@ -178,8 +178,8 @@ Explicitly forbidden (must be rejected, with a unit test for each):
 
 Only poll PIDs the car reports as supported. Unsupported PIDs must degrade gracefully (feature hidden, not an error).
 
-**Fuel rate:** this car does not list PID 5E or MAF, so use PID 9D, which returned data on day one:
-`fuel L/h = fuel rate (g/s) × 3600 / 745` (~745 g/L gasoline density). If 9D returns no data, estimate air flow from manifold pressure, RPM and intake temperature, and label the result as an estimate. See `docs/SUPPORTED_PIDS.md`.
+**Fuel rate:** PID 9D reads about 2.8 times too high on this car. Fuel comes from the exhaust flow instead:
+`fuel g/s = exhaust kg/h / 3.6 / 15.7`, and zero while 9D is zero (coasting). See `docs/DECISIONS.md`.
 
 **Trouble code decoding (Mode 03/07):** each code is 2 bytes. First 2 bits → letter (00=P, 01=C, 10=B, 11=U), next 2 bits → first digit, then three hex digits. Ship a bundled JSON of generic P-code descriptions; explanations are written in plain English with an urgency level.
 
@@ -356,6 +356,7 @@ A one-time check for any car, with no history needed. Jetta first, then other pe
 - ✅ The simulated worn car gets every expected finding, a healthy one gets no warnings, and a scan of the real Jetta makes sense.
 
 ### Phase 5 — Baseline + insights
+- Stage 1 (2027-01-01): driving habits, fuel use and fill-ups, with fixed rules. Stage 2: baseline and wear. Stage 3: battery.
 - Features, baseline trust check, anomaly scoring, trends, battery model, trip clustering, insight ranking, Insights screen with evidence charts.
 - All fault scenarios in §6.
 - ✅ Every fault scenario triggers the right insight within the documented number of trips; `normal_commute` produces no warnings; real-car data shows a `Learning`/`Trusted` baseline status.

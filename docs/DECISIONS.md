@@ -53,18 +53,16 @@
 | 2026-12-31 | Wait for the idle to settle before measuring it, and save the single readings | The first real scan called the idle unsteady, and nothing was left to check that with |
 | 2026-12-31 | Translate one of VW's own numbers only if a workshop log of the same control unit family shows it | The same fault has another number in another engine computer: a misfire in cylinder 2 is 10592 in the 04E family and 4057 in the 06H family |
 | 2026-12-31 | A scan waits for a warm, running engine, and measures the idle again if start-stop switched the engine off | The first scans were cut short by start-stop or done too cold, and a restart looked like a rough idle. A button skips the wait |
+| 2027-01-01 | Work out fuel from the exhaust flow (PID `9E`), not from the car's fuel rate (`9D`) | On the evening of 2026-12-31 the gauge fell by 3.1 %, about 1.6 L of a 50 L tank. Exhaust flow gives 1.8 L, manifold pressure 1.8 L and `9D` 5.0 L. `9D` is still used to see when no fuel is injected |
+| 2027-01-01 | Exhaust is taken as 15.7 times the fuel | The mixture is read only every 5 s, which is too slow for a changing value. Using it moves the totals by a few percent |
+| 2027-01-01 | Fill-ups correct the estimate only if 70 % of the distance was recorded, and only by a factor of 0.7 to 1.4 | Otherwise a forgotten fill-up would spoil every number. The median of the last five tanks is used |
+| 2027-01-01 | The fuel price is typed in with a fill-up | No service to ask, and nothing leaves the phone |
+| 2027-01-01 | Habits and fuel use are fixed rules in the `scan` crate, without a learned baseline | They need no history, and every number can be checked by hand. Warnings about wear need a baseline and come later |
+| 2027-01-01 | Hard acceleration is 8 km/h per second and hard braking 9.7, held for a second | These are the limits Verizon Connect publishes for vehicle fleets (5 and 6 mph per second) |
+| 2027-01-01 | Habits never raise a warning. Only a fuel use that rose by 10 % on the same kind of drive does, unless it got 8 °C colder | A habit is not a fault |
+| 2027-01-01 | Service moved from its own tab to the Health screen | An iPhone shows five tabs. A sixth would hide two of them behind "More" |
 
 ## Open
 
-**Is the fuel rate (PID `9D`) right on this car?** The formula matches a published signal set, but the
-result looks about twice too high. For the recorded drive it gives 4.0 L (24 L/100 km). The fuel gauge fell
-by about 4 %, or 2 L of a 50 L tank, and an estimate from manifold pressure and RPM gives 1.4 L. It is also
-about 2.5 times the estimate at warm idle, so driving style does not explain it. Raw values are stored, so
-totals can be corrected later. The logger now also records exhaust flow (PID `9E`) and air-fuel ratio
-(`44`). Exhaust is fuel plus air, so fuel = exhaust / (1 + 14.7 x ratio), which is a second opinion from the
-next drive on. To settle it: fill the tank, log the driving, fill again and compare.
-Two drives on 2026-12-31 point the same way: 1.72 L against 0.61 (exhaust) and 0.64 (pressure), and 0.50
-against 0.18 and 0.18. The factor is about 2.8 both times.
-Until then, fuel totals are unverified.
-
-**Also open:** fuel price source.
+**How exact is the fuel estimate?** It agrees with the fuel gauge, which is coarse. Two full tanks with the
+drives in between recorded will tell.
