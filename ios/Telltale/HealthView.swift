@@ -82,6 +82,7 @@ struct HealthView: View {
         do {
             let history = try History.open(database: Database.path)
             overview = try history.overview(now: Date.now.timeIntervalSince1970)
+            if let findings = overview?.findings { overview?.findings = findings.readable }
             health = try history.health()
             problem = nil
         } catch {

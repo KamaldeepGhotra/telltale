@@ -67,3 +67,45 @@ extension Finding {
         return title.hasPrefix(code) ? title : code
     }
 }
+
+/// VW's own fault numbers and the standard codes they stand for. The numbers differ between engine
+/// computers, so each one here was seen in a workshop log of the same family: 04E for the engine,
+/// 09G for the transmission.
+private let ownNumbers = [
+    "engine": ["VW 10203": "P0300", "VW 10592": "P0302", "VW 10593": "P0303", "VW 17158": "U1123"],
+    "transmission": ["VW 22984": "P0929"],
+]
+
+extension Finding {
+    var isUnconfirmed: Bool { title.contains("not confirmed") }
+
+    /// Replaces VW's own number by the standard code, if it is known. The number stays visible.
+    var translated: Finding {
+        let start = "Entry from the "
+        guard let own = code, title.hasPrefix(start) else { return self }
+        let origin = title.dropFirst(start.count)
+        guard let module = ownNumbers.keys.first(where: origin.hasPrefix), let known = ownNumbers[module]?[own] else { return self }
+        var new = self
+        new.code = known
+        new.title = "\(known) (\(own), \(origin))"
+        new.causes = ""
+        new.checkFirst = ""
+        return new
+    }
+}
+
+extension [Finding] {
+    /// Translates VW's numbers. Unconfirmed ones without a known meaning share one line.
+    var readable: [Finding] {
+        let all = map(\.translated)
+        let isNameless = { (f: Finding) in f.isUnconfirmed && f.code?.hasPrefix("VW ") == true }
+        let nameless = all.filter(isNameless)
+        guard nameless.count > 1, var line = nameless.first else { return all }
+        line.title = "\(nameless.count) unconfirmed entries without a known meaning"
+        line.evidence = "The car does not call any of them a fault."
+        line.causes = ""
+        line.checkFirst = "A workshop with a Volkswagen tool can look up these numbers."
+        line.code = nameless.compactMap(\.code).joined(separator: ", ")
+        return all.filter { !isNameless($0) } + [line]
+    }
+}

@@ -147,7 +147,7 @@ final class TelltaleTests: XCTestCase {
     func testEveryCodeHasAReadableExplanation() {
         XCTAssertGreaterThan(CodeText.all.count, 40)
         for (code, text) in CodeText.all {
-            XCTAssertNotNil(code.wholeMatch(of: /P[0-3][0-9A-F]{3}/), code)
+            XCTAssertNotNil(code.wholeMatch(of: /[PU][0-3][0-9A-F]{3}/), code)
             XCTAssertFalse(text.title.isEmpty || text.meaning.isEmpty, code)
         }
         XCTAssertEqual(CodeText.title("P0301"), "Misfire in cylinder 1")
@@ -156,6 +156,19 @@ final class TelltaleTests: XCTestCase {
         }
         // Not in any list, and still not just a code.
         XCTAssertEqual(CodeText.title("P17FF"), "Fault in the transmission (no description available)")
+    }
+
+    func testVWNumbersBecomeEnglishWhereTheyAreKnown() {
+        func entry(_ number: Int, _ module: String, _ state: String = "not confirmed") -> Finding {
+            Finding(area: "", level: .watch, title: "Entry from the \(module), \(state)", evidence: "", causes: "x", checkFirst: "x", code: "VW \(number)")
+        }
+        let list = [entry(10592, "engine"), entry(8172, "engine"), entry(4201, "engine"), entry(22984, "transmission")].readable
+        XCTAssertEqual(list.map(\.headline), ["Misfire in cylinder 2", "Shift lock signal not plausible", "2 unconfirmed entries without a known meaning"])
+        XCTAssertEqual(list[0].reference, "P0302 (VW 10592, engine, not confirmed)")
+        XCTAssertEqual(list[2].reference, "VW 8172, VW 4201")
+        // The same number from another control unit means something else, and a real fault keeps its own line.
+        XCTAssertEqual(entry(10592, "transmission").translated.code, "VW 10592")
+        XCTAssertEqual([entry(8172, "engine", "active"), entry(4201, "engine", "active")].readable.count, 2)
     }
 
     func testAFindingIsEnglishAndKeepsItsCode() {

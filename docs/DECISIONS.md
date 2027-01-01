@@ -51,6 +51,7 @@
 | 2026-12-31 | Every code is shown in English first, with the code below it | The titles come from two open lists, see `LICENSES-DATA.md`. A mechanic still needs the code |
 | 2026-12-31 | Unconfirmed entries are listed in the report but do not change the Health verdict | The control unit itself does not call them faults |
 | 2026-12-31 | Wait for the idle to settle before measuring it, and save the single readings | The first real scan called the idle unsteady, and nothing was left to check that with |
+| 2026-12-31 | Translate one of VW's own numbers only if a workshop log of the same control unit family shows it | The same fault has another number in another engine computer: a misfire in cylinder 2 is 10592 in the 04E family and 4057 in the 06H family |
 
 ## Open
 

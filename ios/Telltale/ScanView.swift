@@ -125,7 +125,7 @@ struct ReportView: View {
         .onAppear {
             do {
                 let history = try History.open(database: Database.path)
-                findings = try history.findings(scan: scan)
+                findings = try history.findings(scan: scan).readable
                 comparison = try history.compareScan(scan: scan)
             } catch {
                 problem = error.localizedDescription
@@ -142,7 +142,7 @@ private struct ComparisonSection: View {
             if comparison.changes.isEmpty { Text("No findings were added, removed or changed.") }
             ForEach(comparison.changes.indices, id: \.self) { i in
                 let (word, color) = label(comparison.changes[i].change)
-                LabeledContent(comparison.changes[i].finding.headline) { Text(word).bold().foregroundStyle(color) }
+                LabeledContent(comparison.changes[i].finding.translated.headline) { Text(word).bold().foregroundStyle(color) }
             }
             ForEach(comparison.measures, id: \.name) { m in
                 LabeledContent(m.name, value: "\(text(m.before, m.unit)) before, \(text(m.now, m.unit)) now")
@@ -173,7 +173,8 @@ struct FindingRow: View {
             Text(finding.area).font(.caption).foregroundStyle(.secondary)
             Text(finding.headline).font(.headline)
             if let code = finding.code, let text = CodeText.all[code] {
-                Text("\(text.meaning) \(text.urgency.label).").font(.subheadline)
+                // An unconfirmed entry is no reason to hurry to a workshop.
+                Text(finding.isUnconfirmed ? text.meaning : "\(text.meaning) \(text.urgency.label).").font(.subheadline)
             }
             if !finding.evidence.isEmpty { Text(finding.evidence).font(.subheadline) }
             if !finding.causes.isEmpty { Text(finding.causes).font(.subheadline).foregroundStyle(.secondary) }
