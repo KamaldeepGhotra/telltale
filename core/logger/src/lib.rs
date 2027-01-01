@@ -1,5 +1,6 @@
 //! Records one drive, from connecting to switch-off, into a database.
 
+pub mod baseline;
 pub mod diary;
 pub mod fuel;
 pub mod maintenance;

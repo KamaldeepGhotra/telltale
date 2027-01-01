@@ -299,6 +299,7 @@ impl Store {
             "DELETE FROM samples WHERE trip_id = ?1",
             "DELETE FROM starts WHERE trip_id = ?1",
             "DELETE FROM snapshots WHERE trip_id = ?1",
+            "DELETE FROM trip_features WHERE trip_id = ?1",
             "DELETE FROM trips WHERE id = ?1",
         ] {
             all.execute(sql, [trip])?;

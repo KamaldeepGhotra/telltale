@@ -132,6 +132,19 @@ CREATE TABLE IF NOT EXISTS fill_ups (
     is_full INTEGER NOT NULL,
     paid REAL
 );
+-- One result per drive and signal, worked out from its samples. Learning needs months of drives, and
+-- reading all their samples each time would be slow.
+CREATE TABLE IF NOT EXISTS trip_features (
+    trip_id INTEGER NOT NULL REFERENCES trips(id),
+    feature TEXT NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (trip_id, feature)
+);
+-- Only for cars whose normal was learned again, such as after a repair.
+CREATE TABLE IF NOT EXISTS learning (
+    vehicle_id INTEGER PRIMARY KEY REFERENCES vehicles(id),
+    since_ts REAL NOT NULL
+);
 -- The first version read VW's own fault numbers as standard codes and did not keep the number.
 UPDATE findings SET level = 'not tested', title = 'An entry was read wrongly by an older version',
     evidence = 'Scan again to see it correctly.', causes = '', check_first = '', code = NULL
