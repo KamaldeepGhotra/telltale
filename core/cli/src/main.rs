@@ -114,10 +114,15 @@ fn scan(transport: Box<dyn Transport>, path: &Path) -> Result<(), LogError> {
         &mut store,
         &SystemClock::default(),
         &AtomicBool::new(false),
+        &AtomicBool::new(false),
         |step| {
             let text = match step {
                 Progress::Codes => "Reading trouble codes".to_string(),
                 Progress::SelfTests { .. } => "Reading self-tests".to_string(),
+                Progress::WarmUp { needed_c, .. } => {
+                    format!("Waiting until the engine reaches {needed_c:.0} °C")
+                }
+                Progress::EngineOff => "The engine is off. Start it.".to_string(),
                 Progress::Idle => "Measuring at idle. Leave the accelerator alone.".to_string(),
                 Progress::HoldRevs { holding: false, .. } => {
                     "In park, hold the engine at 2500 rpm".to_string()

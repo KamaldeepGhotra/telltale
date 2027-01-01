@@ -28,11 +28,13 @@ pub fn scan_session<T: Transport, C: Clock>(
     store: &mut Store,
     clock: &C,
     stop: &AtomicBool,
+    no_wait: &AtomicBool,
     mut on_progress: impl FnMut(Progress),
 ) -> Result<Option<i64>, LogError> {
     let (vehicle, supported) = identify(&mut car, store, clock)?;
     let started = clock.now();
-    let Some(mut evidence) = collect(&mut car, &supported, clock, stop, &mut on_progress)? else {
+    let Some(mut evidence) = collect(&mut car, &supported, clock, stop, no_wait, &mut on_progress)?
+    else {
         return Ok(None);
     };
     // Last, because the adapter talks to single control units from here on.

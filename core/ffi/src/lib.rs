@@ -150,6 +150,13 @@ pub enum ScanStep {
         done: u32,
         total: u32,
     },
+    /// The engine is still cold. `Scanner.measure_now` skips the wait.
+    WarmUp {
+        coolant_c: f64,
+        needed_c: f64,
+    },
+    /// The start-stop system may have switched the engine off. `Scanner.measure_now` skips the wait.
+    EngineOff,
     Idle,
     /// Ask for 2500 rpm. `holding` is true once the engine speed is right.
     HoldRevs {
@@ -177,6 +184,7 @@ pub struct Scanner {
     pump: Pump,
     state: Arc<Mutex<ScanState>>,
     stop: Arc<AtomicBool>,
+    no_wait: Arc<AtomicBool>,
 }
 
 #[uniffi::export]
@@ -193,11 +201,12 @@ impl Scanner {
             pump: Pump::new(REPLY_LIMIT),
             state: Arc::new(Mutex::new(state)),
             stop: Arc::default(),
+            no_wait: Arc::default(),
         });
         let (pump, state) = (scanner.pump.clone(), Arc::clone(&scanner.state));
-        let stop = Arc::clone(&scanner.stop);
+        let (stop, no_wait) = (Arc::clone(&scanner.stop), Arc::clone(&scanner.no_wait));
         thread::spawn(move || {
-            let result = scan(&database, &pump, &state, &stop);
+            let result = scan(&database, &pump, &state, &stop, &no_wait);
             pump.close();
             let mut state = state.lock().expect("no thread panics here");
             match result {
@@ -224,6 +233,11 @@ impl Scanner {
         self.pump.close();
     }
 
+    /// Does not wait for a warm, running engine.
+    pub fn measure_now(&self) {
+        self.no_wait.store(true, Ordering::Relaxed);
+    }
+
     /// Ends the scan without a report.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -239,22 +253,38 @@ fn scan(
     pump: &Pump,
     state: &Mutex<ScanState>,
     stop: &AtomicBool,
+    no_wait: &AtomicBool,
 ) -> Result<Option<i64>, LogError> {
     // Opened like the history, so that this never touches trips.
     let mut store = Store::open_alongside(Path::new(database))?;
     let car = Session::new(pump.transport());
-    scan_session(car, &mut store, &SystemClock::default(), stop, |progress| {
-        state.lock().expect("no thread panics here").step = match progress {
-            Progress::Codes => ScanStep::Codes,
-            Progress::SelfTests { done, total } => ScanStep::SelfTests {
-                done: done as u32,
-                total: total as u32,
-            },
-            Progress::Idle => ScanStep::Idle,
-            Progress::HoldRevs { rpm, holding } => ScanStep::HoldRevs { rpm, holding },
-            Progress::Memory => ScanStep::Memory,
-        };
-    })
+    scan_session(
+        car,
+        &mut store,
+        &SystemClock::default(),
+        stop,
+        no_wait,
+        |progress| {
+            state.lock().expect("no thread panics here").step = match progress {
+                Progress::Codes => ScanStep::Codes,
+                Progress::SelfTests { done, total } => ScanStep::SelfTests {
+                    done: done as u32,
+                    total: total as u32,
+                },
+                Progress::WarmUp {
+                    coolant_c,
+                    needed_c,
+                } => ScanStep::WarmUp {
+                    coolant_c,
+                    needed_c,
+                },
+                Progress::EngineOff => ScanStep::EngineOff,
+                Progress::Idle => ScanStep::Idle,
+                Progress::HoldRevs { rpm, holding } => ScanStep::HoldRevs { rpm, holding },
+                Progress::Memory => ScanStep::Memory,
+            };
+        },
+    )
 }
 
 fn describe(error: &LogError) -> String {

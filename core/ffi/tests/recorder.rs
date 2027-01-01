@@ -173,6 +173,7 @@ fn a_trip_can_be_exported_and_deleted() {
 fn a_scan_ends_with_a_saved_report() {
     let path = new_file("scan.sqlite");
     let scanner = Scanner::start(path.clone());
+    scanner.measure_now();
     let phone = {
         let scanner = Arc::clone(&scanner);
         thread::spawn(move || {

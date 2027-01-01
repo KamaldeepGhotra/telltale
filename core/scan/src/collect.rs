@@ -1,6 +1,6 @@
 //! Asks the car everything a scan needs. Nothing is judged here.
 
-use crate::assess::is_settled;
+use crate::assess::{WARM_C, is_settled};
 use logger::trip::RUNNING_ABOVE_RPM;
 use logger::{Clock, LogError, answered};
 use protocol::decode::{MonitorStatus, SelfTestResult};
@@ -14,6 +14,7 @@ const RUN_TIME: u8 = 0x1F;
 const DISTANCE_SINCE_CLEARED: u8 = 0x31;
 const ENGINE_SPEED: u8 = 0x0C;
 const VEHICLE_SPEED: u8 = 0x0D;
+const COOLANT: u8 = 0x05;
 /// Engine and vehicle speed, fuel trims of both banks, voltage, coolant and fuel rail pressure.
 const LIVE: [u8; 9] = [
     ENGINE_SPEED,
@@ -28,6 +29,10 @@ const LIVE: [u8; 9] = [
 ];
 
 const IDLE_S: f64 = 20.0;
+const IDLE_TRIES: usize = 3;
+/// How long to wait for a warm, running engine.
+const READY_WAIT_S: f64 = 900.0;
+const ENGINE_OFF: &str = "the engine was not running";
 const SETTLE_S: f64 = 5.0;
 const SETTLE_TRIES: usize = 6;
 const RAISED_S: f64 = 15.0;
@@ -43,6 +48,13 @@ pub enum Progress {
         done: usize,
         total: usize,
     },
+    /// Waiting for a warm engine, because a cold one cannot be judged.
+    WarmUp {
+        coolant_c: f64,
+        needed_c: f64,
+    },
+    /// Waiting for the engine. The start-stop system may have switched it off.
+    EngineOff,
     Idle,
     /// The driver should hold 2500 rpm. `holding` is true once the engine speed is right.
     HoldRevs {
@@ -82,12 +94,13 @@ pub struct Evidence {
     pub memory: Vec<ModuleMemory>,
 }
 
-/// Returns `None` if `stop` became true.
+/// Returns `None` if `stop` became true. `no_wait` measures the engine as it is, even if it is cold.
 pub fn collect<T: Transport, C: Clock>(
     car: &mut Session<T>,
     supported: &BTreeSet<u8>,
     clock: &C,
     stop: &AtomicBool,
+    no_wait: &AtomicBool,
     mut on_progress: impl FnMut(Progress),
 ) -> Result<Option<Evidence>, LogError> {
     let stopped = || stop.load(Ordering::Relaxed);
@@ -115,16 +128,19 @@ pub fn collect<T: Transport, C: Clock>(
         }
     }
 
-    on_progress(Progress::Idle);
-    // Just after a start, or after a tap on the accelerator, the engine speed is still moving. An
-    // engine that never settles is measured anyway, because that is a finding.
-    for _ in 0..SETTLE_TRIES {
-        match live(car, supported, clock, stop, SETTLE_S, |_| {})? {
-            Live::Done(r) if !is_settled(&r) => {}
-            _ => break,
+    let mut tries = 0;
+    let idle = loop {
+        wait_until_ready(car, supported, clock, stop, no_wait, &mut on_progress)?;
+        on_progress(Progress::Idle);
+        let idle = settled_idle(car, supported, clock, stop)?;
+        tries += 1;
+        // The start-stop system can switch the engine off in the middle. Half a measurement with the
+        // restart in it looks like a rough idle, so it is thrown away and taken again.
+        let again = tries < IDLE_TRIES && !stopped() && !no_wait.load(Ordering::Relaxed);
+        if !(again && matches!(idle, Live::Skipped(ENGINE_OFF))) {
+            break idle;
         }
-    }
-    let idle = live(car, supported, clock, stop, IDLE_S, |_| {})?;
+    };
     let raised = match &idle {
         Live::Skipped(why) => Live::Skipped(why),
         Live::Done(_) => hold_revs(car, supported, clock, stop, &mut on_progress)?,
@@ -157,6 +173,55 @@ fn value<T: Transport>(
         return Ok(None);
     }
     Ok(answered(car.read(pid))?.and_then(|r| r.first().map(|r| r.value)))
+}
+
+/// Returns when the engine runs and is warm, when `no_wait` is set, or when the wait is too long.
+fn wait_until_ready<T: Transport, C: Clock>(
+    car: &mut Session<T>,
+    supported: &BTreeSet<u8>,
+    clock: &C,
+    stop: &AtomicBool,
+    no_wait: &AtomicBool,
+    on_progress: &mut impl FnMut(Progress),
+) -> Result<(), LogError> {
+    let give_up = clock.now() + READY_WAIT_S;
+    let ended = || stop.load(Ordering::Relaxed) || no_wait.load(Ordering::Relaxed);
+    while clock.now() < give_up && !ended() {
+        // A moving car is not measured at all, so there is nothing to wait for.
+        if value(car, supported, VEHICLE_SPEED)?.is_some_and(|v| v > 0.0) {
+            break;
+        }
+        let rpm = value(car, supported, ENGINE_SPEED)?;
+        if rpm.is_some_and(|rpm| rpm <= RUNNING_ABOVE_RPM) {
+            on_progress(Progress::EngineOff);
+        } else if let Some(coolant_c) = value(car, supported, COOLANT)?.filter(|c| *c < WARM_C) {
+            on_progress(Progress::WarmUp {
+                coolant_c,
+                needed_c: WARM_C,
+            });
+        } else {
+            break;
+        }
+        clock.sleep(0.5);
+    }
+    Ok(())
+}
+
+fn settled_idle<T: Transport, C: Clock>(
+    car: &mut Session<T>,
+    supported: &BTreeSet<u8>,
+    clock: &C,
+    stop: &AtomicBool,
+) -> Result<Live, LogError> {
+    // Just after a start, or after a tap on the accelerator, the engine speed is still moving. An
+    // engine that never settles is measured anyway, because that is a finding.
+    for _ in 0..SETTLE_TRIES {
+        match live(car, supported, clock, stop, SETTLE_S, |_| {})? {
+            Live::Done(r) if !is_settled(&r) => {}
+            _ => break,
+        }
+    }
+    live(car, supported, clock, stop, IDLE_S, |_| {})
 }
 
 /// Waits until the engine speed is right, then measures.
@@ -207,7 +272,7 @@ fn live<T: Transport, C: Clock>(
             for r in readings {
                 match pid {
                     ENGINE_SPEED if r.value <= RUNNING_ABOVE_RPM => {
-                        return Ok(Live::Skipped("the engine was not running"));
+                        return Ok(Live::Skipped(ENGINE_OFF));
                     }
                     ENGINE_SPEED => on_rpm(r.value),
                     VEHICLE_SPEED if r.value > 0.0 => {

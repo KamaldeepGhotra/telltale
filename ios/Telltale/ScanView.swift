@@ -62,6 +62,15 @@ struct ScanView: View {
             case .connecting: step("Connecting")
             case .codes: step("Reading trouble codes")
             case let .selfTests(done, total): step("Reading self-tests, \(done) of \(total)")
+            case let .warmUp(coolant, needed):
+                step("Waiting for a warm engine", "A cold engine cannot be judged fairly. Idling warms it slowly, and only do that outdoors. It is quicker to stop here, drive for 15 minutes and scan again.")
+                Text("\(number(coolant)) of \(number(needed)) °C")
+                    .font(.system(size: 44, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Button("Scan now anyway") { scan.measureNow() }.buttonStyle(.bordered)
+            case .engineOff:
+                step("The engine is off", "If start-stop switched it off, press the start-stop button (an A in a circle) to turn that feature off, and make sure the engine runs again.")
+                Button("Scan without the engine") { scan.measureNow() }.buttonStyle(.bordered)
             case .idle: step("Measuring at idle", "Leave the accelerator alone.")
             case let .holdRevs(rpm, holding):
                 step(holding ? "Good. Keep holding." : "Hold the engine at 2500 rpm", "Stay in park, with your foot on the brake.")

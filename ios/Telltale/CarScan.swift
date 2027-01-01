@@ -35,6 +35,9 @@ final class CarScan {
         link.open()
     }
 
+        /// Does not wait for a warm, running engine.
+    func measureNow() { scanner?.measureNow() }
+
     /// Ends the scan. Nothing is saved.
     func stop() {
         if let scanner { scanner.stop() } else { finish() }

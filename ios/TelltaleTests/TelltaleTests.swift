@@ -85,9 +85,11 @@ final class TelltaleTests: XCTestCase {
     func testAScanEndsWithAReport() async throws {
         let link = FakeLink()
         // Ignition on, engine off: nothing to measure, so the scan is short.
-        link.reply = { [unowned self] line in line == "010C" ? "410C0000" : self.car(line) }
+        link.reply = { [unowned self] line in ["010C": "410C0000", "010D": "410D00"][line] ?? self.car(line) }
         let scan = CarScan(database: database)
         scan.start(over: link)
+        try await wait("asks for the engine") { scan.step == .engineOff }
+        scan.measureNow()
         try await wait("ended") { !scan.active }
         XCTAssertNil(scan.problem)
         XCTAssertTrue(link.closed)

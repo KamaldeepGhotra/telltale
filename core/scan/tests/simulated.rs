@@ -7,6 +7,7 @@ use scan::{Progress, scan_session};
 use sim::elm::Elm327;
 use sim::vehicle::{Scenario, Vehicle};
 use std::cell::Cell;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +32,8 @@ struct SimulatedCar {
     elm: Elm327,
     clock: VirtualClock,
     lost_at: f64,
+    /// When the start-stop system keeps the engine off.
+    stopped: Range<f64>,
 }
 
 impl Transport for SimulatedCar {
@@ -40,6 +43,9 @@ impl Transport for SimulatedCar {
             return Err(TransportError::Closed);
         }
         self.elm.vehicle.advance_to(self.clock.now());
+        if line.starts_with("010C") && self.stopped.contains(&self.clock.now()) {
+            return Ok("410C0000".to_string());
+        }
         Ok(self.elm.handle(line).trim_end_matches('>').to_string())
     }
 }
@@ -52,6 +58,16 @@ struct Setup {
 
 /// Connects `at` seconds after the ignition was switched on.
 fn setup(name: &str, scenario: &str, at: f64, lost_at: f64) -> Setup {
+    setup_with_stop(name, scenario, at, lost_at, 0.0..0.0)
+}
+
+fn setup_with_stop(
+    name: &str,
+    scenario: &str,
+    at: f64,
+    lost_at: f64,
+    stopped: Range<f64>,
+) -> Setup {
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_file(&path);
     let clock = VirtualClock(Rc::new(Cell::new(at)));
@@ -59,6 +75,7 @@ fn setup(name: &str, scenario: &str, at: f64, lost_at: f64) -> Setup {
         elm: Elm327::new(Vehicle::new(Scenario::parse(scenario).unwrap())),
         clock: clock.clone(),
         lost_at,
+        stopped,
     };
     Setup {
         car: Session::new(car),
@@ -71,7 +88,14 @@ fn scan(name: &str, scenario: &str, at: f64) -> (Vec<Finding>, Vec<Progress>) {
     let mut s = setup(name, scenario, at, f64::MAX);
     let mut steps = Vec::new();
     let stop = AtomicBool::new(false);
-    let id = scan_session(s.car, &mut s.store, &s.clock, &stop, |p| steps.push(p));
+    let id = scan_session(
+        s.car,
+        &mut s.store,
+        &s.clock,
+        &stop,
+        &AtomicBool::new(true),
+        |p| steps.push(p),
+    );
     let findings = s.store.findings(id.unwrap().unwrap()).unwrap();
     (findings, steps)
 }
@@ -149,7 +173,17 @@ fn says_what_was_not_tested_and_why() {
 fn a_scan_that_lost_the_connection_is_not_saved() {
     let mut s = setup("lost.sqlite", WORN, 20.0, 30.0);
     let stop = AtomicBool::new(false);
-    assert!(scan_session(s.car, &mut s.store, &s.clock, &stop, |_| {}).is_err());
+    assert!(
+        scan_session(
+            s.car,
+            &mut s.store,
+            &s.clock,
+            &stop,
+            &AtomicBool::new(true),
+            |_| {}
+        )
+        .is_err()
+    );
     assert!(s.store.scans().unwrap().is_empty());
 }
 
@@ -162,7 +196,14 @@ fn a_stopped_scan_is_not_saved() {
             stop.store(true, Ordering::Relaxed);
         }
     };
-    let result = scan_session(s.car, &mut s.store, &s.clock, &stop, on_progress);
+    let result = scan_session(
+        s.car,
+        &mut s.store,
+        &s.clock,
+        &stop,
+        &AtomicBool::new(true),
+        on_progress,
+    );
     assert_eq!(result.unwrap(), None);
     assert!(s.store.scans().unwrap().is_empty());
 }
@@ -186,10 +227,72 @@ fn waits_until_the_idle_has_settled() {
                 begins.set(clock.now());
             }
         };
-        let id = scan_session(s.car, &mut s.store, &s.clock, &stop, on_progress);
+        let id = scan_session(
+            s.car,
+            &mut s.store,
+            &s.clock,
+            &stop,
+            &AtomicBool::new(true),
+            on_progress,
+        );
         s.store.findings(id.unwrap().unwrap()).unwrap()
     };
     run("settle1.sqlite", &scenario(600.0));
     let found = run("settle2.sqlite", &scenario(begins.get() + 3.0));
+    assert!(has(&found, Level::Ok, "idle is steady"), "{found:#?}");
+}
+
+/// One long idle, from a cold or a warm start.
+fn idling(scenario: &str) -> String {
+    let head = scenario.split("[[phases]]").next().unwrap();
+    format!("{head}[[phases]]\nduration_s = 3000\nspeed_kmh = 0\n")
+}
+
+#[test]
+fn waits_for_a_warm_engine_unless_told_not_to() {
+    for no_wait in [false, true] {
+        let mut s = setup(
+            &format!("warm{no_wait}.sqlite"),
+            &idling(NORMAL),
+            700.0,
+            f64::MAX,
+        );
+        let (stop, no_wait) = (AtomicBool::new(false), AtomicBool::new(no_wait));
+        let mut waited = false;
+        let on_progress = |p| waited |= matches!(p, Progress::WarmUp { .. });
+        let id = scan_session(s.car, &mut s.store, &s.clock, &stop, &no_wait, on_progress);
+        let found = s.store.findings(id.unwrap().unwrap()).unwrap();
+        let skipped = no_wait.load(Ordering::Relaxed);
+        assert_eq!(waited, !skipped);
+        assert_eq!(
+            has(&found, Level::Ok, "idle is steady"),
+            !skipped,
+            "{found:#?}"
+        );
+    }
+}
+
+#[test]
+fn an_idle_cut_short_by_start_stop_is_measured_again() {
+    let scenario = idling(WORN);
+    let run = |name: &str, stopped: Range<f64>| {
+        let mut s = setup_with_stop(name, &scenario, 20.0, f64::MAX, stopped);
+        let (stop, clock) = (AtomicBool::new(false), s.clock.clone());
+        let (mut begins, mut waited) = (None, false);
+        let on_progress = |p| {
+            waited |= p == Progress::EngineOff;
+            if p == Progress::Idle {
+                begins.get_or_insert(clock.now());
+            }
+        };
+        let wait = AtomicBool::new(false);
+        let id = scan_session(s.car, &mut s.store, &s.clock, &stop, &wait, on_progress);
+        let found = s.store.findings(id.unwrap().unwrap()).unwrap();
+        (begins.unwrap(), waited, found)
+    };
+    let (begins, waited, _) = run("no-stop.sqlite", 0.0..0.0);
+    assert!(!waited);
+    let (_, waited, found) = run("start-stop.sqlite", begins + 12.0..begins + 40.0);
+    assert!(waited);
     assert!(has(&found, Level::Ok, "idle is steady"), "{found:#?}");
 }

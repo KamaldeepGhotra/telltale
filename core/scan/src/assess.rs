@@ -8,7 +8,7 @@ use protocol::decode::{Outcome, self_test_name};
 use protocol::session::Module;
 use std::collections::BTreeSet;
 
-const WARM_C: f64 = 75.0;
+pub(crate) const WARM_C: f64 = 75.0;
 const HOT_C: f64 = 112.0;
 /// A thermostat that works has the engine warm by then, even in winter.
 const WARM_AFTER_S: f64 = 1200.0;
@@ -424,7 +424,12 @@ fn live(e: &Evidence, all: &mut Vec<Finding>) {
     let warm = cooling(e, idle, all);
     if !warm {
         let title = "Fuel mixture and idle were not judged";
-        let evidence = "The engine was cold, or its temperature is not known. A cold engine runs differently on purpose.";
+        let evidence = match median(idle, "coolant temp") {
+            Some(c) => format!(
+                "The engine was at {c:.0} °C and needs {WARM_C:.0} °C. A cold engine runs differently on purpose."
+            ),
+            None => "The temperature of the engine is not known.".to_string(),
+        };
         all.push(
             finding("Fuel mixture", Level::NotTested, title, evidence)
                 .advise("", "Drive for 15 minutes, then scan again."),
